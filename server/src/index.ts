@@ -6,6 +6,7 @@ import { Server, type Socket } from 'socket.io';
 import { POWERS, type Order, type Power } from '@diplo/shared';
 import { mountAuth, userFromCookieHeader } from './auth';
 import { GameManager, type DeadlineConfig } from './games';
+import { SocialHub } from './social';
 import type { User } from './store';
 
 const PORT = Number(process.env.PORT ?? 3001);
@@ -26,12 +27,20 @@ const io = new Server(server, { cors: { origin: true, credentials: true } });
 
 const userOf = (s: Socket): User | undefined => s.data.user;
 
+let hub: SocialHub | undefined;
 const games = new GameManager(async (g, ev) => {
   const sockets = await io.in(`game:${g.id}`).fetchSockets();
   if (ev.type === 'resolved') io.to(`game:${g.id}`).emit('phase:resolved', { gameId: g.id, record: ev.record, next: g.state });
-  for (const s of sockets) s.emit('game:state', games.view(g, s.data.user));
+  for (const s of sockets) {
+    s.emit('game:state', games.view(g, s.data.user));
+    hub?.ensure(s as unknown as Socket, g);
+  }
   broadcastLobby();
 });
+
+// eslint-disable-next-line prefer-const
+hub = new SocialHub(io, games);
+games.socialView = (g, me) => hub.view(g, me);
 
 let lobbyTimer: NodeJS.Timeout | undefined;
 function broadcastLobby() {
@@ -73,10 +82,11 @@ io.on('connection', (socket) => {
     if (!g) return ack?.({ ok: false, error: 'Partie introuvable' });
     for (const r of socket.rooms) if (r.startsWith('game:')) socket.leave(r);
     socket.join(`game:${id}`);
+    hub.join(socket, g, userOf(socket));
     ack?.({ ok: true, game: games.view(g, userOf(socket)) });
   });
 
-  handle<{ name: string; visibility: 'public' | 'private'; deadline: DeadlineConfig; power?: Power | 'random' }>('game:create', (p, user) => {
+  handle<{ name: string; visibility: 'public' | 'private'; deadline: DeadlineConfig; power?: Power | 'random'; pigeonInterception?: boolean }>('game:create', (p, user) => {
     const g = games.create(user, p);
     games.join(g, user, p.power ?? 'random');
     return { id: g.id };
@@ -91,6 +101,43 @@ io.on('connection', (socket) => {
   handle<{ id: string }>('game:start', (p, user) => games.start(gameOf(p.id), user));
   handle<{ id: string; orders: Order[]; ready: boolean }>('orders:submit', (p, user) => games.submit(gameOf(p.id), user, p.orders, !!p.ready));
   handle<{ id: string; on: boolean }>('game:draw', (p, user) => games.voteDraw(gameOf(p.id), user, !!p.on));
+
+  // ----- Diplomatie incarnée -----
+  socket.on('disconnect', () => hub.leave(socket));
+  const quiet = <T>(event: string, fn: (p: T) => void) => socket.on(event, (p: T) => { try { fn(p); } catch { /* ignoré */ } });
+  quiet<{ x: number; z: number; rot: number }>('avatar:move', (p) => hub.move(socket, p));
+  quiet<{ kind: Parameters<SocialHub['emote']>[1] }>('avatar:emote', (p) => hub.emote(socket, p.kind));
+  quiet<{ mic: boolean; speaking: boolean }>('voice:state', (p) => hub.voiceState(socket, p));
+  socket.on('rtc:signal', async (p: { to: string; data: unknown }) => {
+    const gid = socket.data.gameId;
+    if (!gid || typeof p?.to !== 'string') return;
+    const target = (await io.in(`game:${gid}`).fetchSockets()).find((s) => s.id === p.to);
+    if (target) target.emit('rtc:signal', { from: socket.id, data: p.data });
+  });
+
+  /** Partie courante et puissance du joueur. */
+  const ctx = (user: User) => {
+    const g = gameOf(socket.data.gameId);
+    const power = games.powerOf(g, user.id);
+    if (!power) throw new Error('Réservé aux joueurs de la partie');
+    return { g, power };
+  };
+  handle<{ owner: Power }>('palace:enter', (p) => hub.enterPalace(socket, p.owner));
+  handle('palace:exit', () => hub.exitPalace(socket));
+  handle<{ config: Parameters<SocialHub['savePalace']>[2] }>('palace:save', (p, user) => { const c = ctx(user); hub.savePalace(c.g, c.power, p.config); });
+  handle<{ closed: boolean }>('space:close', (p, user) => { const c = ctx(user); hub.setClosed(c.g, c.power, !!p.closed); });
+  handle<{ guest: Power; on: boolean }>('space:invite', (p, user) => { const c = ctx(user); if (!POWERS.includes(p.guest) || p.guest === c.power) throw new Error('Invité inconnu'); hub.invite(c.g, c.power, p.guest, !!p.on); });
+  handle<{ owner: Power }>('space:knock', (p, user) => { const c = ctx(user); if (!POWERS.includes(p.owner)) throw new Error('Inconnu'); hub.knock(c.g, c.power, p.owner, user.name); });
+  handle<{ visitor: Power; accept: boolean }>('space:answer', (p, user) => {
+    const c = ctx(user);
+    if (!POWERS.includes(p.visitor)) throw new Error('Inconnu');
+    if (p.accept) hub.invite(c.g, c.power, p.visitor, true);
+    io.to(`game:${c.g.id}`).emit('space:answered', { owner: c.power, visitor: p.visitor, accept: !!p.accept });
+  });
+  handle<{ title: string; text: string; parties: Power[] }>('treaty:propose', (p, user) => { const c = ctx(user); hub.propose(c.g, c.power, p); });
+  handle<{ tid: string }>('treaty:sign', (p, user) => { const c = ctx(user); hub.sign(c.g, c.power, p.tid); });
+  handle<{ tid: string }>('treaty:break', (p, user) => { const c = ctx(user); hub.breakTreaty(c.g, c.power, p.tid); });
+  handle<{ to: Power; text: string }>('pigeon:send', (p, user) => { const c = ctx(user); hub.sendPigeon(c.g, c.power, p.to, p.text); });
 });
 
 server.listen(PORT, () => console.log(`Serveur Diplomatie sur http://localhost:${PORT}`));

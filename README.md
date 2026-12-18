@@ -18,7 +18,7 @@ avec résolution animée des ordres et parties en temps réel.
 - **Rythme au choix** : sans limite (le tour passe quand tout le monde a validé) ou chronos par type de phase.
 - **Bots** pour compléter une partie ; parties **privées** (lien d'invitation) ou **publiques** ; **spectateur**.
 - **Historique et replay** de chaque phase, avec les ordres de tout le monde et leurs résultats.
-- **Bonus déjà là** : *Le Courrier de l'Europe* (journal d'époque généré à chaque phase) et saisons visuelles
+- **Bonus** : *Le Courrier de l'Europe* (journal d'époque généré à chaque phase) et saisons visuelles
   (pétales au printemps, feuilles en automne, neige en hiver).
 - **Comptes** Google et Discord (OAuth), plus un mode invité pour tester.
 
@@ -44,18 +44,26 @@ Limites de l'offre gratuite : le serveur s'endort après 15 min sans visite (ré
 permanent. Les parties sont stockées en JSON dans `data/` ; pour les garder entre deux redémarrages, la prochaine étape est
 de brancher une base Postgres gratuite (Neon ou Supabase). `ALLOW_GUEST=0` coupe le mode invité.
 
-## Feuille de route
+## Diplomatie incarnée (étape 2)
 
-**Étape 2 — Diplomatie incarnée**
-- Avatar diplomate qui se déplace sur la carte 3D, chat **vocal de proximité** (WebRTC via LiveKit, offre gratuite).
-- Espaces fermables : un joueur ferme son territoire, personne ne voit ni n'entend qui est dedans ;
-  entrée sur invitation **et** accepter/refuser à la porte ; impossible d'entrer dans l'espace fermé d'un autre.
-- **Palais des congrès** personnalisable pour chaque joueur.
+- **Deux modes** (touche Tab) : 🗺️ *Ordres* (vue d'ensemble, saisie des ordres) et 🎩 *Diplomate* (caméra rapprochée).
+- **Ton diplomate** marche sur la carte 3D (ZQSD/flèches, Maj pour courir, ou clic pour y aller), en barque sur la mer.
+  Tout le monde voit les autres diplomates bouger en temps réel.
+- **Chat vocal de proximité** en pair-à-pair (WebRTC, aucun compte externe) : on n'entend que les diplomates proches,
+  le volume baisse avec la distance. Indicateur « parle » au-dessus des têtes.
+- **Espaces fermables** : un joueur ferme ses frontières (ses centres et les terres qu'il occupe). Personne n'y entre, ne voit
+  ni n'entend ce qui s'y passe, sauf ses invités. Entrée **sur invitation** ou en **frappant à la porte** (accepter/refuser).
+- **Palais des congrès** dans chaque capitale, privé, décorable par son propriétaire : couleur des murs, sol, 12 objets
+  (table de négociation, globe, trône, cheminée, lustre…). On y parle à huis clos.
+- **Espionnage léger** : tout le monde est prévenu quand un diplomate entre dans un palais étranger (sans entendre).
+- **Pigeons voyageurs** : délai selon la distance entre capitales, pigeon visible en vol, **interception** possible
+  au-dessus des troupes étrangères (option de partie).
+- **Traités signés** : secrets entre signataires ; leur **rupture** est annoncée à toute l'Europe.
+- **Émotes** (touches 1 à 8) : saluer, poignée de main, révérence, trinquer, rire, réfléchir, colère, coup de poing sur la table.
+- **Replay cinématique** de toute la partie (onglet Historique), caméra en survol.
 
-**Étape 3 — Le sel du jeu**
-- Pigeons voyageurs (délai selon la distance, interception en option).
-- Traités signés (rupture visible de tous), espionnage léger (voir qui entre dans un palais), émotes du diplomate.
-- Replay cinématique de fin de partie, mode spectateur enrichi, profil avec historique des parties.
+Limite connue : la voix passe en pair-à-pair avec des serveurs STUN publics ; derrière certains réseaux d'entreprise,
+il faudra ajouter un serveur TURN (gratuit chez Metered ou Cloudflare) pour que tout le monde s'entende.
 
 ## Structure
 

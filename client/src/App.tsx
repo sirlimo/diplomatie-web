@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { fetchMe, guestLogin, logout, socket, type AuthInfo } from './api';
 import { Lobby } from './Lobby';
 import { GameScreen } from './GameScreen';
+import { HeroMap } from './HeroMap';
 
 function useHashRoute() {
   const [hash, setHash] = useState(location.hash);
@@ -42,7 +43,9 @@ function Login({ auth, onDone }: { auth: AuthInfo; onDone: (u: NonNullable<AuthI
   const [err, setErr] = useState('');
   return (
     <div className="login">
+      <HeroMap />
       <div className="login-card">
+        <div className="crest">🕊️</div>
         <h1>Diplomatie</h1>
         <p className="subtitle">Europe, 1901. Sept puissances, une seule couronne.</p>
         {auth.providers.google && <a className="btn btn-google" href="/auth/google">Continuer avec Google</a>}
@@ -52,12 +55,17 @@ function Login({ auth, onDone }: { auth: AuthInfo; onDone: (u: NonNullable<AuthI
         )}
         {auth.providers.guest && (
           <form onSubmit={async (e) => { e.preventDefault(); try { onDone(await guestLogin(name)); } catch (er) { setErr((er as Error).message); } }}>
-            <div className="sep">ou en invité</div>
+            <div className="sep">{auth.providers.google || auth.providers.discord ? 'ou en invité' : 'Entrer en invité'}</div>
             <input placeholder="Ton pseudo" value={name} onChange={(e) => setName(e.target.value)} maxLength={24} />
             <button className="btn" disabled={name.trim().length < 2}>Entrer</button>
             {err && <p className="error">{err}</p>}
           </form>
         )}
+        <div className="features">
+          <span>⚔️ Règles officielles</span><span>🗺️ Carte 3D animée</span>
+          <span>🎩 Diplomates incarnés</span><span>🎙️ Voix de proximité</span>
+          <span>🕊️ Pigeons voyageurs</span><span>📜 Traités secrets</span>
+        </div>
       </div>
     </div>
   );

@@ -1,11 +1,16 @@
-import { useMemo, useRef, useState } from 'react';
-import { Canvas, useFrame, type ThreeEvent } from '@react-three/fiber';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { OrbitControls, QuadraticBezierLine, Line } from '@react-three/drei';
 import * as THREE from 'three';
 import {
   PROV, PROVINCES, POWER_INFO, provOf,
-  type GameState, type Order, type OrderResult, type PhaseRecord, type Power, type Season, type Unit,
+  POWERS, type Avatar, type GameState, type Order, type OrderResult, type PalaceConfig, type PalaceItem, type PhaseRecord, type Pigeon,
+  type Power, type Season, type Unit,
 } from '@diplo/shared';
+import { ClosedZones, DiplomatAvatar, LocalDiplomatController, PalaceBuilding, Pigeons } from './Diplomats';
+import { PalaceRoom } from './PalaceRoom';
+import { local } from '../localDiplomat';
+import { PALACE_SIZE } from '@diplo/shared';
 import { LAND_H, MAP, SEA_H, heightOf, posOf, type Ring } from '../mapGeo';
 import { Decor } from './Decor';
 import { ArmyModel, FleetModel } from './UnitModels';
@@ -26,6 +31,17 @@ export interface BoardProps {
   onHover?: (prov: string | null) => void;
   anim?: { record: PhaseRecord; key: number } | null;
   onAnimDone?: () => void;
+  mode?: 'orders' | 'diplomat';
+  cinematic?: boolean;
+  avatars?: Avatar[];
+  mySid?: string;
+  palaces?: Partial<Record<Power, PalaceConfig>>;
+  closed?: Partial<Record<Power, boolean>>;
+  pigeons?: Pigeon[];
+  palaceCounts?: Partial<Record<Power, number>>;
+  onPalaceClick?: (p: Power) => void;
+  palaceEdit?: { editing: boolean; placing: PalaceItem['kind'] | null; onPlace: (x: number, z: number) => void; onRemove: (i: number) => void };
+  onExitPalace?: () => void;
 }
 
 const SEASON_LAND: Record<Season, string> = { S: '#a9c98a', F: '#c8b07a', W: '#cfd9d6' };
@@ -48,25 +64,65 @@ function extrude(polys: Ring[][], depth: number) {
 export function Board3D(props: BoardProps) {
   return (
     <Canvas shadows camera={{ position: [7, 28, 21], fov: 45, near: 0.1, far: 400 }} dpr={[1, 2]}>
+      <OrbitControls makeDefault target={[7, 0, -3]} maxPolarAngle={props.mode === 'diplomat' ? 1.4 : 1.25}
+        minDistance={props.mode === 'diplomat' ? 1.5 : 6} maxDistance={props.mode === 'diplomat' ? 16 : 60} enableDamping
+        autoRotate={!!props.cinematic} autoRotateSpeed={0.6} />
+      <CameraModes mode={props.mode ?? 'orders'} cinematic={!!props.cinematic} />
+      <Inside {...props} />
+    </Canvas>
+  );
+}
+
+/** Remet la vue d'ensemble quand on revient au mode Ordres. */
+function CameraModes({ mode, cinematic }: { mode: string; cinematic: boolean }) {
+  const { camera, controls } = useThree() as unknown as { camera: THREE.Camera; controls: { target: THREE.Vector3; update: () => void } | null };
+  useEffect(() => {
+    if ((mode === 'orders' || cinematic) && controls) {
+      camera.position.set(cinematic ? 2 : 7, cinematic ? 22 : 28, cinematic ? 24 : 21);
+      controls.target.set(cinematic ? 4 : 7, 0, -3);
+      controls.update();
+    }
+  }, [mode, cinematic, camera, controls]);
+  return null;
+}
+
+function Inside(props: BoardProps) {
+  const me = props.avatars?.find((a) => a.sid === props.mySid);
+  const owner = me && me.place !== 'map' ? (me.place.split(':')[1] as Power) : null;
+  if (owner && props.mode === 'diplomat') {
+    const cfg = props.palaces?.[owner];
+    if (cfg) {
+      return (
+        <>
+          <PalaceRoom owner={owner} config={cfg} avatars={(props.avatars ?? []).filter((a) => a.place === me!.place)} mySid={props.mySid}
+            editing={!!props.palaceEdit?.editing} placing={props.palaceEdit?.placing ?? null}
+            onPlace={props.palaceEdit?.onPlace ?? (() => {})} onRemove={props.palaceEdit?.onRemove ?? (() => {})} onExit={props.onExitPalace ?? (() => {})} />
+          <LocalDiplomatController active bounds={PALACE_SIZE} />
+        </>
+      );
+    }
+  }
+  return (
+    <>
       <color attach="background" args={['#0d1b2a']} />
       <fog attach="fog" args={['#0d1b2a', 45, 110]} />
       <hemisphereLight args={['#dfefff', '#334455', 0.7]} />
       <directionalLight position={[-12, 30, 16]} intensity={1.6} castShadow shadow-mapSize={[2048, 2048]}
         shadow-camera-left={-30} shadow-camera-right={30} shadow-camera-top={30} shadow-camera-bottom={-30} />
-      <OrbitControls target={[7, 0, -3]} maxPolarAngle={1.25} minDistance={6} maxDistance={60} enableDamping />
       <Scene {...props} />
-    </Canvas>
+      {props.mode === 'diplomat' && <LocalDiplomatController active />}
+    </>
   );
 }
 
-function Scene({ state, arrows, highlights, selected, onProvinceClick, onHover, anim, onAnimDone }: BoardProps) {
+function Scene({ state, arrows, highlights, selected, onProvinceClick, onHover, anim, onAnimDone, mode, avatars, mySid, closed, pigeons, palaceCounts, onPalaceClick }: BoardProps) {
   const hl = useMemo(() => new Set(highlights), [highlights]);
   const [hover, setHover] = useState<string | null>(null);
   const shownState = anim ? anim.record.state : state;
   return (
     <group>
-      <Water />
-      <Neutral />
+      <Water onClick={mode === 'diplomat' ? (x, z) => { local.target = { x, z }; } : undefined} />
+      <Neutral onClick={mode === 'diplomat' ? (x, z) => { local.target = { x, z }; } : undefined} />
       {PROVINCES.map((p) => (
         <ProvinceTile
           key={p.id}
@@ -75,40 +131,49 @@ function Scene({ state, arrows, highlights, selected, onProvinceClick, onHover, 
           highlighted={hl.has(p.id)}
           hovered={hover === p.id}
           selected={selected ? provOf(selected) === p.id : false}
-          onClick={onProvinceClick}
+          onClick={(id, pt) => {
+            if (mode === 'diplomat') local.target = { x: pt.x, z: pt.z };
+            else onProvinceClick?.(id);
+          }}
           onHover={(on) => { setHover(on ? p.id : null); onHover?.(on ? p.id : null); }}
         />
       ))}
       <Borders />
       <SupplyCenters state={shownState} />
       <Decor season={shownState.season} />
-      <Labels />
+      <Labels small={mode === 'diplomat'} />
       {anim
         ? <AnimatedUnits key={anim.key} record={anim.record} after={state} onDone={onAnimDone} onProvinceClick={onProvinceClick} />
         : <Units units={state.units} dislodged={state.dislodged.map((d) => d.unit)} selected={selected} onProvinceClick={onProvinceClick} />}
       {(anim ? anim.record.orders.map((o) => ({ order: o.order, power: o.power, result: o.result })) : arrows).map((a, i) => <OrderArrow key={i} spec={a} />)}
       <Weather season={shownState.season} />
+      {POWERS.map((p) => (
+        <PalaceBuilding key={p} power={p} count={palaceCounts?.[p] ?? 0} closed={!!closed?.[p]} onClick={() => onPalaceClick?.(p)} />
+      ))}
+      <ClosedZones state={shownState} closed={closed ?? {}} />
+      {pigeons && <Pigeons pigeons={pigeons} />}
+      {(avatars ?? []).filter((a) => a.place === 'map').map((a) => <DiplomatAvatar key={a.sid} a={a} isMe={a.sid === mySid} />)}
     </group>
   );
 }
 
-function Water() {
+function Water({ onClick }: { onClick?: (x: number, z: number) => void }) {
   const ref = useRef<THREE.MeshStandardMaterial>(null);
   useFrame(({ clock }) => {
     if (ref.current) ref.current.emissiveIntensity = 0.12 + Math.sin(clock.elapsedTime * 0.6) * 0.04;
   });
   return (
-    <mesh rotation-x={-Math.PI / 2} position={[0, -0.03, 0]} receiveShadow>
+    <mesh rotation-x={-Math.PI / 2} position={[0, -0.03, 0]} receiveShadow onClick={(e) => { if (onClick) { e.stopPropagation(); onClick(e.point.x, e.point.z); } }}>
       <planeGeometry args={[160, 120]} />
       <meshStandardMaterial ref={ref} color="#1d4e75" emissive="#1d6fa0" emissiveIntensity={0.12} roughness={0.6} />
     </mesh>
   );
 }
 
-function Neutral() {
+function Neutral({ onClick }: { onClick?: (x: number, z: number) => void }) {
   const geo = useMemo(() => extrude(MAP.neutral, LAND_H * 0.8), []);
   return (
-    <mesh geometry={geo} receiveShadow castShadow>
+    <mesh geometry={geo} receiveShadow castShadow onClick={(e) => { if (onClick) { e.stopPropagation(); onClick(e.point.x, e.point.z); } }}>
       <meshStandardMaterial color="#8f8a7c" flatShading roughness={1} />
     </mesh>
   );
@@ -116,7 +181,7 @@ function Neutral() {
 
 function ProvinceTile({ id, state, highlighted, hovered, selected, onClick, onHover }: {
   id: string; state: GameState; highlighted: boolean; hovered: boolean; selected: boolean;
-  onClick?: (p: string) => void; onHover: (on: boolean) => void;
+  onClick?: (p: string, point: THREE.Vector3) => void; onHover: (on: boolean) => void;
 }) {
   const p = PROV[id];
   const sea = p.type === 'sea';
@@ -137,7 +202,7 @@ function ProvinceTile({ id, state, highlighted, hovered, selected, onClick, onHo
       geometry={geo}
       receiveShadow
       castShadow={!sea}
-      onClick={(e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); onClick?.(id); }}
+      onClick={(e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); onClick?.(id, e.point); }}
       onPointerOver={(e) => { e.stopPropagation(); onHover(true); }}
       onPointerOut={() => onHover(false)}
     >
@@ -227,7 +292,8 @@ function makeLabel(text: string, sea: boolean): THREE.SpriteMaterial {
   return m;
 }
 
-function Labels() {
+function Labels({ small }: { small?: boolean }) {
+  const k = small ? 0.45 : 1;
   const items = useMemo(() => PROVINCES.map((p) => {
     const mat = makeLabel(p.name, p.type === 'sea');
     const [x, y, z] = posOf(p.id);
@@ -236,7 +302,7 @@ function Labels() {
   return (
     <group>
       {items.map((l) => (
-        <sprite key={l.id} material={l.mat} position={l.pos} scale={[0.5 * l.aspect * (l.sea ? 1 : 0.8), 0.5 * (l.sea ? 1 : 0.8), 1]} renderOrder={5} />
+        <sprite key={l.id} material={l.mat} position={l.pos} scale={[k * 0.5 * l.aspect * (l.sea ? 1 : 0.8), k * 0.5 * (l.sea ? 1 : 0.8), 1]} renderOrder={5} />
       ))}
     </group>
   );

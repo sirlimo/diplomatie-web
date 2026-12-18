@@ -1,0 +1,126 @@
+// Diplomatie incarnée : espaces, palais, pigeons, traités, émotes, présence.
+import type { Power } from './map';
+
+export type PalaceItemKind =
+  | 'table' | 'globe' | 'bookshelf' | 'plant' | 'flag' | 'rug' | 'fireplace' | 'portrait' | 'throne' | 'chandelier' | 'statue' | 'sofa';
+
+export const PALACE_ITEMS: { kind: PalaceItemKind; label: string; icon: string }[] = [
+  { kind: 'table', label: 'Table de négociation', icon: '🪑' },
+  { kind: 'globe', label: 'Globe terrestre', icon: '🌍' },
+  { kind: 'bookshelf', label: 'Bibliothèque', icon: '📚' },
+  { kind: 'plant', label: 'Palmier en pot', icon: '🪴' },
+  { kind: 'flag', label: 'Drapeau', icon: '🚩' },
+  { kind: 'rug', label: 'Tapis', icon: '🟥' },
+  { kind: 'fireplace', label: 'Cheminée', icon: '🔥' },
+  { kind: 'portrait', label: 'Portrait', icon: '🖼️' },
+  { kind: 'throne', label: 'Trône', icon: '👑' },
+  { kind: 'chandelier', label: 'Lustre', icon: '🕯️' },
+  { kind: 'statue', label: 'Statue', icon: '🗿' },
+  { kind: 'sofa', label: 'Canapé', icon: '🛋️' },
+];
+
+export const PALACE_WALLS = ['#8c2f39', '#2f4b7c', '#2e6b4f', '#6b4f8c', '#c9a15b', '#e8dcc4', '#3b3b3b'];
+export const PALACE_FLOORS = ['parquet', 'marbre', 'damier', 'pierre'] as const;
+export type PalaceFloor = (typeof PALACE_FLOORS)[number];
+export const PALACE_SIZE = { w: 12, d: 9 }; // dimensions intérieures (x de -6 à 6, z de -4.5 à 4.5)
+
+export interface PalaceItem { kind: PalaceItemKind; x: number; z: number; rot: number }
+export interface PalaceConfig { name: string; wall: string; floor: PalaceFloor; items: PalaceItem[] }
+
+export function defaultPalace(powerName: string): PalaceConfig {
+  return {
+    name: `Palais des congrès — ${powerName}`,
+    wall: '#8c2f39',
+    floor: 'parquet',
+    items: [
+      { kind: 'rug', x: 0, z: 0, rot: 0 },
+      { kind: 'table', x: 0, z: 0, rot: 0 },
+      { kind: 'flag', x: -5, z: -3.8, rot: 0 },
+      { kind: 'fireplace', x: 0, z: -4.1, rot: 0 },
+      { kind: 'plant', x: 5.2, z: -3.7, rot: 0 },
+      { kind: 'chandelier', x: 0, z: 0, rot: 0 },
+    ],
+  };
+}
+
+export interface SpaceRules {
+  closed: boolean; // espace (territoire) fermé
+  allowed: Power[]; // puissances autorisées (invitées ou acceptées à la porte) — vaut aussi pour le palais
+}
+
+export interface Treaty {
+  id: string;
+  title: string;
+  text: string;
+  parties: Power[];
+  signed: Power[];
+  status: 'proposed' | 'signed' | 'broken';
+  brokenBy?: Power;
+  createdBy: Power;
+  createdAt: number;
+}
+
+export interface Pigeon {
+  id: string;
+  from: Power;
+  to: Power;
+  text?: string; // absent si on n'a pas le droit de le lire
+  sentAt: number;
+  arrivesAt: number;
+  path: [number, number][]; // départ, arrivée (x, z)
+  interceptedBy?: Power;
+  delivered: boolean;
+}
+
+export interface FeedItem {
+  at: number;
+  kind: 'spy' | 'treaty' | 'pigeon' | 'space' | 'info';
+  text: string;
+  to?: Power[]; // absent = public
+}
+
+export interface Social {
+  spaces: Partial<Record<Power, SpaceRules>>;
+  palaces: Partial<Record<Power, PalaceConfig>>;
+  treaties: Treaty[];
+  pigeons: Pigeon[];
+  feed: FeedItem[];
+}
+
+export const emptySocial = (): Social => ({ spaces: {}, palaces: {}, treaties: [], pigeons: [], feed: [] });
+
+export type EmoteKind = 'wave' | 'handshake' | 'punch' | 'bow' | 'laugh' | 'cheers' | 'angry' | 'think';
+export const EMOTES: { kind: EmoteKind; icon: string; label: string }[] = [
+  { kind: 'wave', icon: '👋', label: 'Saluer' },
+  { kind: 'handshake', icon: '🤝', label: 'Poignée de main' },
+  { kind: 'bow', icon: '🙇', label: 'Révérence' },
+  { kind: 'cheers', icon: '🥂', label: 'Trinquer' },
+  { kind: 'laugh', icon: '😂', label: 'Rire' },
+  { kind: 'think', icon: '🤔', label: 'Réfléchir' },
+  { kind: 'angry', icon: '😠', label: 'Colère' },
+  { kind: 'punch', icon: '👊', label: 'Coup de poing sur la table' },
+];
+
+export type Place = 'map' | `palace:${Power}`;
+
+export interface Avatar {
+  sid: string;
+  power: Power;
+  name: string;
+  x: number;
+  z: number;
+  rot: number;
+  place: Place;
+  space: string; // 'map' | 'zone:FRA' | 'palace:FRA'
+  emote?: { kind: EmoteKind; at: number };
+  speaking?: boolean;
+  mic?: boolean;
+}
+
+export interface PresencePayload {
+  avatars: Avatar[];
+  palaceCounts: Partial<Record<Power, number>>;
+}
+
+/** Distance maximale d'écoute sur la carte (unités monde). */
+export const VOICE_RANGE = 6;

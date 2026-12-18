@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { POWERS, POWER_INFO, type Power } from '@diplo/shared';
 import { call, socket, type DeadlineConfig, type LobbyGame, type Me } from './api';
+import { HeroMap } from './HeroMap';
 
 export function Lobby({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const [games, setGames] = useState<LobbyGame[]>([]);
@@ -21,27 +22,32 @@ export function Lobby({ me, onLogout }: { me: Me; onLogout: () => void }) {
 
   return (
     <div className="lobby">
+      <HeroMap />
       <header className="lobby-head">
-        <h1>Diplomatie</h1>
+        <h1>🕊️ Diplomatie</h1>
         <div className="me">
-          {me.avatar && <img src={me.avatar} alt="" />}
+          {me.avatar ? <img src={me.avatar} alt="" /> : <span className="avatar-letter">{me.name[0]?.toUpperCase()}</span>}
           <span>{me.name}</span>
           <button className="btn small ghost" onClick={onLogout}>Déconnexion</button>
         </div>
       </header>
       <div className="lobby-body">
         <section>
-          <div className="row-between">
-            <h2>Mes parties</h2>
-            <button className="btn" onClick={() => setCreating(true)}>Nouvelle partie</button>
+          <div className="lobby-hero">
+            <div>
+              <h2>Bonsoir, {me.name} 👋</h2>
+              <p className="hint">Crée une partie, envoie le lien à tes amis, complète avec des bots si besoin.</p>
+            </div>
+            <button className="btn big" style={{ width: 'auto' }} onClick={() => setCreating(true)}>＋ Nouvelle partie</button>
           </div>
-          {mine.length === 0 && <p className="hint">Aucune partie pour l'instant. Crée-en une et envoie le lien à tes amis.</p>}
+          <h2>Mes parties</h2>
+          {mine.length === 0 && <div className="empty">Aucune partie pour l'instant.</div>}
           <GameList games={mine} />
           <h2>Parties publiques ouvertes</h2>
-          {open.length === 0 && <p className="hint">Aucune partie publique en attente de joueurs.</p>}
+          {open.length === 0 && <div className="empty">Aucune partie publique en attente de joueurs.</div>}
           <GameList games={open} />
-          <h2>En cours (spectateur)</h2>
-          {live.length === 0 && <p className="hint">Rien à regarder pour le moment.</p>}
+          <h2>À regarder en spectateur</h2>
+          {live.length === 0 && <div className="empty">Rien à regarder pour le moment.</div>}
           <GameList games={live} />
         </section>
       </div>
@@ -83,12 +89,13 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
   const [retreat, setRetreat] = useState(5);
   const [adjust, setAdjust] = useState(5);
   const [power, setPower] = useState<Power | 'random'>('random');
+  const [intercept, setIntercept] = useState(true);
   const [err, setErr] = useState('');
 
   const submit = async () => {
     const deadline: DeadlineConfig = mode === 'none' ? { mode } : { mode, movement, retreat, adjust };
     try {
-      const r = await call<{ id: string }>('game:create', { name, visibility, deadline, power });
+      const r = await call<{ id: string }>('game:create', { name, visibility, deadline, power, pigeonInterception: intercept });
       location.hash = `#/partie/${r.id}`;
     } catch (e) { setErr((e as Error).message); }
   };
@@ -118,6 +125,7 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
             <label>Ajustements (min)<input type="number" min={1} value={adjust} onChange={(e) => setAdjust(+e.target.value)} /></label>
           </div>
         )}
+        <label className="check"><input type="checkbox" checked={intercept} onChange={(e) => setIntercept(e.target.checked)} /> Les pigeons voyageurs peuvent être interceptés au-dessus des troupes étrangères</label>
         <label>Ta puissance
           <select value={power} onChange={(e) => setPower(e.target.value as Power | 'random')}>
             <option value="random">Au hasard</option>

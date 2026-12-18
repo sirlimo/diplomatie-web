@@ -1,5 +1,5 @@
 import { io } from 'socket.io-client';
-import type { GameState, Order, PhaseRecord, Power } from '@diplo/shared';
+import type { FeedItem, GameState, Order, PalaceConfig, PhaseRecord, Pigeon, Power, Treaty } from '@diplo/shared';
 
 export const socket = io({ withCredentials: true, autoConnect: false });
 
@@ -50,6 +50,16 @@ export interface GameView {
   myPower: Power | null;
   myOrders: Order[];
   toAct: Power[];
+  options?: { pigeonInterception: boolean };
+  social?: SocialView;
+}
+
+export interface SocialView {
+  spaces: Record<Power, { closed: boolean; allowed: Power[] }>;
+  palaces: Record<Power, PalaceConfig>;
+  treaties: Treaty[];
+  pigeons: Pigeon[];
+  feed: FeedItem[];
 }
 
 export interface LobbyGame {

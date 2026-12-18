@@ -2,7 +2,7 @@
 import crypto from 'node:crypto';
 import {
   POWERS, botOrders, initialState, phaseName, powersToAct, processPhase, provOf, writeJournal,
-  type GameState, type Order, type PhaseRecord, type Power,
+  type GameState, type Order, type PhaseRecord, type Power, type Social,
 } from '@diplo/shared';
 import { loadGames, saveGame, type User } from './store';
 
@@ -29,10 +29,13 @@ export interface Game {
   history: PhaseRecord[];
   drawVotes: Power[];
   result?: { winner?: Power; draw?: Power[] };
+  options?: { pigeonInterception: boolean };
+  social?: Social;
 }
 
 /** Ce qu'un client a le droit de voir (les ordres des autres restent secrets). */
-export interface GameView extends Omit<Game, 'orders' | 'inviteCode'> {
+export interface GameView extends Omit<Game, 'orders' | 'inviteCode' | 'social'> {
+  social?: unknown;
   myPower: Power | null;
   myOrders: Order[];
   inviteCode?: string;
@@ -44,6 +47,8 @@ type Listener = (game: Game, event: { type: 'state' } | { type: 'resolved'; reco
 export class GameManager {
   games = new Map<string, Game>();
   private timers = new Map<string, NodeJS.Timeout>();
+  /** Branché par le serveur : vue filtrée de l'état social. */
+  socialView: (g: Game, me: Power | null) => unknown = () => undefined;
   constructor(private onChange: Listener) {
     for (const g of loadGames<Game>()) {
       this.games.set(g.id, g);
@@ -63,7 +68,7 @@ export class GameManager {
       }));
   }
 
-  create(user: User, opts: { name: string; visibility: 'public' | 'private'; deadline: DeadlineConfig }): Game {
+  create(user: User, opts: { name: string; visibility: 'public' | 'private'; deadline: DeadlineConfig; pigeonInterception?: boolean }): Game {
     const g: Game = {
       id: crypto.randomBytes(5).toString('hex'),
       name: opts.name.slice(0, 60) || 'Partie sans nom',
@@ -79,6 +84,7 @@ export class GameManager {
       ready: [],
       history: [],
       drawVotes: [],
+      options: { pigeonInterception: !!opts.pigeonInterception },
     };
     this.games.set(g.id, g);
     this.persist(g);
@@ -92,9 +98,10 @@ export class GameManager {
 
   view(g: Game, user?: User): GameView {
     const myPower = this.powerOf(g, user?.id);
-    const { orders, inviteCode, ...rest } = g;
+    const { orders, inviteCode, social, ...rest } = g;
     return {
       ...rest,
+      social: this.socialView(g, myPower),
       myPower,
       myOrders: myPower ? orders[myPower] ?? [] : [],
       inviteCode: myPower || g.createdBy === user?.id ? inviteCode : undefined,
@@ -228,6 +235,11 @@ export class GameManager {
     } finally {
       this.resolving.delete(g.id);
     }
+  }
+
+  /** Signale un changement venu d'ailleurs (social). */
+  touch(g: Game) {
+    this.changed(g);
   }
 
   private changed(g: Game) {
