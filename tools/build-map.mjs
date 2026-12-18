@@ -1,0 +1,227 @@
+// Génère la géométrie low poly des 75 territoires à partir du trait de côte Natural Earth (domaine public).
+// Usage : node tools/build-map.mjs <ne_50m_land.geojson> <sortie.json> [debug-grid.json]
+// Chaque territoire est défini par des « graines » (lon, lat) ; les cellules terrestres (ou maritimes)
+// sont attribuées à la graine la plus proche *en restant sur terre* (ou en mer), ce qui respecte les côtes.
+import fs from 'node:fs';
+import { contours } from 'd3-contour';
+import simplify from 'simplify-js';
+
+const [, , landPath, outPath, debugPath] = process.argv;
+const RES = 0.2; // degrés par cellule
+const LON0 = -25, LON1 = 50, LAT0 = 28, LAT1 = 73;
+const W = Math.round((LON1 - LON0) / RES), H = Math.round((LAT1 - LAT0) / RES);
+const KX = Math.cos((50 * Math.PI) / 180);
+const proj = (lon, lat) => [+((lon - 12) * KX).toFixed(3), +(lat - 50).toFixed(3)];
+
+// Graines : première = position de l'unité / du nom
+const LAND = {
+  cly: [[-4.6, 56.9], [-5.3, 58.0], [-4.2, 55.6]],
+  edi: [[-2.9, 56.4], [-2.6, 57.4], [-2.3, 55.6]],
+  lvp: [[-2.8, 53.8], [-3.0, 54.7]],
+  yor: [[-1.3, 54.0], [-0.6, 53.4]],
+  wal: [[-3.7, 52.3], [-4.5, 51.8], [-4.8, 50.5]],
+  lon: [[-0.3, 51.6], [0.9, 52.4], [-1.5, 51.1]],
+  bre: [[-3.2, 48.2], [-1.2, 48.0]],
+  pic: [[2.0, 50.0], [1.0, 49.6]],
+  par: [[2.2, 48.3], [1.0, 47.2]],
+  bur: [[4.8, 47.2], [5.6, 48.8], [3.5, 46.0]],
+  gas: [[-0.3, 44.4], [1.5, 45.6], [0.5, 43.3]],
+  mar: [[5.2, 43.9], [3.2, 43.6], [6.3, 45.0]],
+  bel: [[4.6, 50.6]],
+  hol: [[5.6, 52.3]],
+  ruh: [[7.3, 50.9], [8.2, 49.6]],
+  kie: [[9.6, 53.6], [8.0, 53.0], [9.5, 54.6]],
+  ber: [[13.2, 52.8], [12.0, 53.8]],
+  mun: [[11.2, 48.6], [9.4, 49.8], [8.6, 48.2]],
+  sil: [[16.6, 51.0]],
+  pru: [[20.5, 54.1], [17.5, 54.0]],
+  den: [[9.3, 56.1], [11.9, 55.5], [10.3, 55.3]],
+  swe: [[15.2, 59.8], [14.3, 56.8], [17.7, 63.5], [20.0, 66.8], [18.5, 57.5]],
+  nwy: [[9.0, 61.0], [13.5, 65.8], [21.0, 69.6], [6.5, 59.0], [26.5, 70.3]],
+  fin: [[26.0, 62.6], [26.0, 66.8], [23.0, 61.0]],
+  stp: [[31.0, 60.8], [35.0, 64.5], [41.0, 66.0], [46.0, 63.5], [34.0, 68.0]],
+  mos: [[37.6, 55.6], [45.0, 57.5], [44.5, 52.5], [33.0, 54.5]],
+  lvn: [[25.0, 57.0], [27.5, 55.2], [23.0, 56.5]],
+  war: [[20.8, 52.1]],
+  ukr: [[29.5, 49.8], [34.5, 49.5], [26.0, 50.5]],
+  sev: [[36.0, 46.5], [42.0, 47.0], [45.5, 44.8], [34.0, 45.0], [40.0, 45.5]],
+  gal: [[23.6, 49.4], [25.5, 48.5]],
+  boh: [[14.5, 49.8], [16.5, 49.4]],
+  vie: [[16.0, 47.7], [14.2, 47.3]],
+  bud: [[19.8, 47.1], [22.5, 46.7], [21.5, 48.3]],
+  tyr: [[11.5, 46.8]],
+  tri: [[14.3, 45.5], [17.2, 44.2], [16.0, 43.4]],
+  ven: [[11.8, 45.4], [10.4, 45.3]],
+  pie: [[7.7, 44.9], [9.0, 45.6]],
+  tus: [[11.0, 43.4]],
+  rom: [[12.8, 42.0]],
+  apu: [[16.2, 41.0], [15.2, 41.7]],
+  nap: [[15.6, 39.6], [14.2, 37.5], [16.2, 38.6]],
+  ser: [[20.6, 43.8]],
+  alb: [[19.9, 41.2]],
+  gre: [[21.9, 39.2], [22.3, 37.5], [23.5, 40.6]],
+  bul: [[25.2, 42.6]],
+  rum: [[25.2, 45.4], [27.8, 45.2], [23.5, 46.5]],
+  con: [[27.2, 41.4], [29.5, 40.3]],
+  ank: [[32.8, 40.4], [36.0, 41.0]],
+  smy: [[28.3, 38.6], [32.5, 38.2], [35.8, 37.4]],
+  arm: [[41.0, 40.1], [42.5, 41.5], [39.0, 39.0]],
+  syr: [[37.2, 35.4], [39.5, 36.5], [36.8, 33.5]],
+  spa: [[-3.7, 40.1], [-4.5, 42.5], [-0.8, 41.6], [-4.6, 37.6], [-1.5, 38.6]],
+  por: [[-8.1, 39.8], [-8.1, 41.4], [-8.0, 37.6]],
+  naf: [[-2.0, 33.0], [2.5, 35.2], [6.0, 35.0], [-6.5, 33.5], [-3.5, 30.0], [1.0, 31.0]],
+  tun: [[9.6, 35.5], [9.0, 33.0]],
+};
+const NEUTRAL_LAND = [
+  [-8.0, 53.3], [-7.0, 54.6], // Irlande
+  [-19.0, 64.9], // Islande
+  [8.2, 46.8], [7.3, 46.4], // Suisse
+  [9.0, 40.0], [9.1, 42.1], [24.9, 35.2], [33.2, 35.1], [3.0, 39.6], // îles
+  [14.0, 30.0], [20.0, 30.5], [26.0, 30.0], [30.0, 29.5], [12.0, 28.5], // Libye / Égypte
+  [40.0, 32.0], [44.0, 33.5], [46.0, 37.5], [47.0, 40.0], [35.8, 31.0], // Moyen-Orient / Perse
+  [48.5, 47.0], [48.0, 50.5], [49.0, 55.0], [49.0, 60.0], [49.0, 66.0], // bord est
+];
+const SEA = {
+  nao: [[-20.0, 54.0], [-16.0, 48.0], [-22.0, 61.0], [-13.0, 58.0]],
+  nwg: [[2.0, 66.0], [-8.0, 66.5], [8.0, 70.0], [-2.0, 71.5]],
+  bar: [[38.0, 71.5], [30.0, 72.0], [38.5, 66.5]],
+  nth: [[3.0, 56.0], [1.5, 58.5], [2.5, 53.5]],
+  ska: [[9.5, 57.9]],
+  hel: [[7.5, 54.3]],
+  bal: [[17.5, 55.8], [19.5, 58.0], [13.5, 54.6]],
+  bot: [[20.5, 62.0], [23.0, 64.5], [26.0, 59.8], [20.5, 59.8]],
+  eng: [[-2.5, 50.0], [-5.0, 49.5], [1.0, 50.7]],
+  iri: [[-6.5, 51.5], [-5.0, 53.8], [-9.0, 51.0]],
+  mao: [[-13.0, 43.0], [-13.0, 37.0], [-16.0, 40.0], [-11.0, 33.0], [-4.5, 45.5]],
+  wes: [[3.0, 38.5], [-1.5, 36.6], [6.5, 38.5]],
+  lyo: [[5.0, 42.0], [7.5, 43.4]],
+  tys: [[11.5, 39.5], [13.5, 41.0]],
+  ion: [[18.5, 37.0], [20.0, 34.5], [15.0, 35.0], [18.5, 39.5], [24.0, 33.5]],
+  adr: [[15.5, 43.0], [13.0, 44.8], [18.3, 41.6]],
+  aeg: [[25.0, 38.5], [24.5, 36.2], [24.5, 40.2]],
+  eas: [[30.0, 34.5], [33.5, 33.5], [28.5, 35.8]],
+  bla: [[34.0, 43.3], [30.5, 44.0], [38.5, 42.5], [36.8, 45.6]],
+};
+// Emplacements des côtes multiples (unités)
+const COASTS = {
+  'spa/nc': [-5.6, 43.15], 'spa/sc': [-2.6, 37.1],
+  'stp/nc': [35.5, 68.4], 'stp/sc': [29.4, 60.2],
+  'bul/ec': [27.5, 42.9], 'bul/sc': [24.5, 41.3],
+};
+
+// --- 1. Masque terre/mer ---
+const land = new Uint8Array(W * H);
+const geo = JSON.parse(fs.readFileSync(landPath, 'utf8'));
+const cx = (lon) => (lon - LON0) / RES, cy = (lat) => (lat - LAT0) / RES;
+for (const f of geo.features) {
+  const g = f.geometry;
+  const polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
+  for (const poly of polys) {
+    let minLat = 90, maxLat = -90, minLon = 180, maxLon = -180;
+    for (const [lo, la] of poly[0]) { minLat = Math.min(minLat, la); maxLat = Math.max(maxLat, la); minLon = Math.min(minLon, lo); maxLon = Math.max(maxLon, lo); }
+    if (maxLat < LAT0 || minLat > LAT1 || maxLon < LON0 || minLon > LON1) continue;
+    const y0 = Math.max(0, Math.floor(cy(minLat))), y1 = Math.min(H - 1, Math.ceil(cy(maxLat)));
+    for (let y = y0; y <= y1; y++) {
+      const lat = LAT0 + (y + 0.5) * RES;
+      const xs = [];
+      for (const ring of poly) {
+        for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+          const [x1, y1_] = ring[j], [x2, y2] = ring[i];
+          if ((y1_ > lat) !== (y2 > lat)) xs.push(x1 + ((lat - y1_) / (y2 - y1_)) * (x2 - x1));
+        }
+      }
+      xs.sort((a, b) => a - b);
+      for (let k = 0; k + 1 < xs.length; k += 2) {
+        const a = Math.max(0, Math.ceil(cx(xs[k]) - 0.5)), b = Math.min(W - 1, Math.floor(cx(xs[k + 1]) - 0.5));
+        for (let x = a; x <= b; x++) land[y * W + x] = 1;
+      }
+    }
+  }
+}
+
+
+// --- 2. Attribution par propagation (Dijkstra sur la grille, 8 voisins) ---
+const ids = [];
+const owner = new Int16Array(W * H).fill(-1);
+function grow(seeds, isLand) {
+  const dist = new Float64Array(W * H).fill(Infinity);
+  // file de priorité simple (tas binaire)
+  const heap = [];
+  const push = (d, i, o) => { heap.push([d, i, o]); let k = heap.length - 1; while (k > 0) { const p = (k - 1) >> 1; if (heap[p][0] <= heap[k][0]) break; [heap[p], heap[k]] = [heap[k], heap[p]]; k = p; } };
+  const pop = () => { const top = heap[0]; const last = heap.pop(); if (heap.length) { heap[0] = last; let k = 0; for (;;) { const l = 2 * k + 1, r = l + 1; let m = k; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === k) break; [heap[m], heap[k]] = [heap[k], heap[m]]; k = m; } } return top; };
+  for (const [o, lon, lat] of seeds) {
+    let x = Math.round(cx(lon) - 0.5), y = Math.round(cy(lat) - 0.5);
+    // ramener la graine sur une cellule du bon type
+    let best = null;
+    for (let r = 0; r < 12 && !best; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      const xx = x + dx, yy = y + dy;
+      if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+      if (land[yy * W + xx] === (isLand ? 1 : 0) && !best) best = [xx, yy];
+    }
+    if (!best) { console.warn('graine hors type', o, lon, lat); continue; }
+    const i = best[1] * W + best[0];
+    dist[i] = 0; push(0, i, o);
+  }
+  while (heap.length) {
+    const [d, i, o] = pop();
+    if (d > dist[i] || owner[i] !== -1 && dist[i] < d) continue;
+    if (owner[i] !== -1 && owner[i] !== o && dist[i] === d) continue;
+    owner[i] = o;
+    const x = i % W, y = (i / W) | 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue;
+      const xx = x + dx, yy = y + dy;
+      if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+      const j = yy * W + xx;
+      if (land[j] !== (isLand ? 1 : 0)) continue;
+      // distance projetée (x compressé par cos(lat))
+      const nd = d + Math.hypot(dx * KX, dy);
+      if (nd < dist[j]) { dist[j] = nd; push(nd, j, o); }
+    }
+  }
+}
+const NEUTRAL = 0;
+ids.push('_neutral');
+const landSeeds = [], seaSeeds = [];
+for (const s of NEUTRAL_LAND) landSeeds.push([NEUTRAL, ...s]);
+for (const [id, seeds] of Object.entries(LAND)) { const o = ids.push(id) - 1; for (const s of seeds) landSeeds.push([o, ...s]); }
+for (const [id, seeds] of Object.entries(SEA)) { const o = ids.push(id) - 1; for (const s of seeds) seaSeeds.push([o, ...s]); }
+grow(landSeeds, true);
+grow(seaSeeds, false);
+
+if (debugPath) fs.writeFileSync(debugPath, JSON.stringify({ W, H, ids, owner: Array.from(owner), land: Array.from(land) }));
+
+// --- 3. Contours ---
+const toXY = ([gx, gy]) => proj(LON0 + gx * RES, LAT0 + gy * RES);
+function regionPolys(o) {
+  const vals = new Float64Array(W * H);
+  let count = 0;
+  for (let i = 0; i < W * H; i++) if (owner[i] === o) { vals[i] = 1; count++; }
+  if (!count) return [];
+  const mp = contours().size([W, H]).thresholds([0.5])(vals)[0];
+  const out = [];
+  for (const poly of mp.coordinates) {
+    const rings = poly.map((ring) => simplify(ring.map(([x, y]) => ({ x, y })), 0.35, true).map((p) => toXY([p.x, p.y])));
+    // ignorer les îlots minuscules
+    const area = Math.abs(rings[0].reduce((a, p, i) => { const q = rings[0][(i + 1) % rings[0].length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
+    if (area < 0.08 || rings[0].length < 4) continue;
+    out.push(rings.filter((r) => r.length >= 4));
+  }
+  return out;
+}
+
+const provinces = {};
+for (let o = 1; o < ids.length; o++) {
+  const id = ids[o];
+  const seeds = LAND[id] ?? SEA[id];
+  provinces[id] = { polys: regionPolys(o), center: proj(...seeds[0]) };
+}
+const coasts = Object.fromEntries(Object.entries(COASTS).map(([k, v]) => [k, proj(...v)]));
+const out = {
+  bounds: { min: proj(LON0, LAT0), max: proj(LON1, LAT1) },
+  provinces,
+  coasts,
+  neutral: regionPolys(NEUTRAL),
+};
+fs.writeFileSync(outPath, JSON.stringify(out));
+console.log('écrit', outPath, (fs.statSync(outPath).size / 1024).toFixed(0), 'Ko');

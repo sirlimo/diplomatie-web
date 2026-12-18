@@ -10,6 +10,8 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "d3-contour": "^4.0.3",
+    "simplify-js": "^1.2.4",
     "vitest": "^2.1.8"
   }
 }

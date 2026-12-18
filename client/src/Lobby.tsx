@@ -1,0 +1,135 @@
+import { useEffect, useState } from 'react';
+import { POWERS, POWER_INFO, type Power } from '@diplo/shared';
+import { call, socket, type DeadlineConfig, type LobbyGame, type Me } from './api';
+
+export function Lobby({ me, onLogout }: { me: Me; onLogout: () => void }) {
+  const [games, setGames] = useState<LobbyGame[]>([]);
+  const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    const onList = (l: LobbyGame[]) => setGames(l);
+    socket.on('lobby:list', onList);
+    const join = () => socket.emit('lobby:join');
+    socket.on('connect', join);
+    if (socket.connected) join();
+    return () => { socket.off('lobby:list', onList); socket.off('connect', join); socket.emit('lobby:leave'); };
+  }, []);
+
+  const mine = games.filter((g) => g.mine);
+  const open = games.filter((g) => !g.mine && g.status === 'lobby');
+  const live = games.filter((g) => !g.mine && g.status !== 'lobby');
+
+  return (
+    <div className="lobby">
+      <header className="lobby-head">
+        <h1>Diplomatie</h1>
+        <div className="me">
+          {me.avatar && <img src={me.avatar} alt="" />}
+          <span>{me.name}</span>
+          <button className="btn small ghost" onClick={onLogout}>Déconnexion</button>
+        </div>
+      </header>
+      <div className="lobby-body">
+        <section>
+          <div className="row-between">
+            <h2>Mes parties</h2>
+            <button className="btn" onClick={() => setCreating(true)}>Nouvelle partie</button>
+          </div>
+          {mine.length === 0 && <p className="hint">Aucune partie pour l'instant. Crée-en une et envoie le lien à tes amis.</p>}
+          <GameList games={mine} />
+          <h2>Parties publiques ouvertes</h2>
+          {open.length === 0 && <p className="hint">Aucune partie publique en attente de joueurs.</p>}
+          <GameList games={open} />
+          <h2>En cours (spectateur)</h2>
+          {live.length === 0 && <p className="hint">Rien à regarder pour le moment.</p>}
+          <GameList games={live} />
+        </section>
+      </div>
+      {creating && <CreateDialog onClose={() => setCreating(false)} />}
+    </div>
+  );
+}
+
+function GameList({ games }: { games: LobbyGame[] }) {
+  return (
+    <div className="game-list">
+      {games.map((g) => {
+        const filled = POWERS.filter((p) => g.seats[p]).length;
+        return (
+          <a key={g.id} className="game-card" href={`#/partie/${g.id}`}>
+            <div className="game-card-title">
+              <strong>{g.name}</strong>
+              <span className={`tag ${g.status}`}>{g.status === 'lobby' ? `${filled}/7 joueurs` : g.status === 'active' ? g.phase : 'Terminée'}</span>
+            </div>
+            <div className="seats">
+              {POWERS.map((p) => (
+                <span key={p} className="seat-dot" title={`${POWER_INFO[p].name} : ${g.seats[p]?.name ?? 'libre'}`}
+                  style={{ background: g.seats[p] ? POWER_INFO[p].color : 'transparent', borderColor: POWER_INFO[p].color }} />
+              ))}
+              <span className="hint">{g.deadline.mode === 'none' ? 'Sans limite de temps' : `Chrono ${g.deadline.movement} min`}{g.visibility === 'private' ? ' · privée' : ''}</span>
+            </div>
+          </a>
+        );
+      })}
+    </div>
+  );
+}
+
+function CreateDialog({ onClose }: { onClose: () => void }) {
+  const [name, setName] = useState('Partie entre amis');
+  const [visibility, setVisibility] = useState<'public' | 'private'>('private');
+  const [mode, setMode] = useState<'none' | 'timer'>('none');
+  const [movement, setMovement] = useState(15);
+  const [retreat, setRetreat] = useState(5);
+  const [adjust, setAdjust] = useState(5);
+  const [power, setPower] = useState<Power | 'random'>('random');
+  const [err, setErr] = useState('');
+
+  const submit = async () => {
+    const deadline: DeadlineConfig = mode === 'none' ? { mode } : { mode, movement, retreat, adjust };
+    try {
+      const r = await call<{ id: string }>('game:create', { name, visibility, deadline, power });
+      location.hash = `#/partie/${r.id}`;
+    } catch (e) { setErr((e as Error).message); }
+  };
+
+  return (
+    <div className="modal-bg" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <h2>Nouvelle partie</h2>
+        <label>Nom<input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} /></label>
+        <label>Visibilité
+          <div className="seg">
+            <button className={visibility === 'private' ? 'on' : ''} onClick={() => setVisibility('private')}>Privée (sur invitation)</button>
+            <button className={visibility === 'public' ? 'on' : ''} onClick={() => setVisibility('public')}>Publique</button>
+          </div>
+        </label>
+        <label>Rythme des tours
+          <div className="seg">
+            <button className={mode === 'none' ? 'on' : ''} onClick={() => setMode('none')}>Sans limite</button>
+            <button className={mode === 'timer' ? 'on' : ''} onClick={() => setMode('timer')}>Avec chronos</button>
+          </div>
+        </label>
+        {mode === 'none' && <p className="hint">Le tour passe dès que tout le monde a validé ses ordres.</p>}
+        {mode === 'timer' && (
+          <div className="timers">
+            <label>Mouvements (min)<input type="number" min={1} value={movement} onChange={(e) => setMovement(+e.target.value)} /></label>
+            <label>Retraites (min)<input type="number" min={1} value={retreat} onChange={(e) => setRetreat(+e.target.value)} /></label>
+            <label>Ajustements (min)<input type="number" min={1} value={adjust} onChange={(e) => setAdjust(+e.target.value)} /></label>
+          </div>
+        )}
+        <label>Ta puissance
+          <select value={power} onChange={(e) => setPower(e.target.value as Power | 'random')}>
+            <option value="random">Au hasard</option>
+            {POWERS.map((p) => <option key={p} value={p}>{POWER_INFO[p].name}</option>)}
+          </select>
+        </label>
+        {err && <p className="error">{err}</p>}
+        <div className="row-end">
+          <button className="btn ghost" onClick={onClose}>Annuler</button>
+          <button className="btn" onClick={submit}>Créer</button>
+        </div>
+      </div>
+    </div>
+  );
+}
