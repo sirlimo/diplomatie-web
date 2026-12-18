@@ -1,5 +1,5 @@
 // Diplomates (avatars), palais sur la carte, pigeons en vol, espaces fermés, caméra qui suit.
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
@@ -8,6 +8,7 @@ import {
 } from '@diplo/shared';
 import { socket } from '../api';
 import { local } from '../localDiplomat';
+import { ClothFlag } from './UnitModels';
 
 // ---------- textures texte (noms, bulles) ----------
 const texCache = new Map<string, { mat: THREE.SpriteMaterial; aspect: number }>();
@@ -49,62 +50,89 @@ function Label({ text, y, height = 0.22, bg = 'rgba(20,24,32,0.78)', fg = '#fff'
 }
 
 // ---------- modèle de diplomate ----------
-export function DiplomatModel({ color, walking, onSea }: { color: string; walking: React.MutableRefObject<number>; onSea?: boolean }) {
-  const legL = useRef<THREE.Mesh>(null);
-  const legR = useRef<THREE.Mesh>(null);
+export function DiplomatModel({ color, walking, onSea, emote }: {
+  color: string; walking: React.MutableRefObject<number>; onSea?: boolean; emote?: { kind: string; at: number };
+}) {
+  const legL = useRef<THREE.Group>(null);
+  const legR = useRef<THREE.Group>(null);
+  const armL = useRef<THREE.Group>(null);
+  const armR = useRef<THREE.Group>(null);
+  const torso = useRef<THREE.Group>(null);
   const body = useRef<THREE.Group>(null);
+  const emoteRef = useRef(emote);
+  emoteRef.current = emote;
   useFrame(({ clock }) => {
-    const t = clock.elapsedTime * 10;
-    const w = walking.current;
-    if (legL.current) legL.current.rotation.x = Math.sin(t) * 0.6 * w;
-    if (legR.current) legR.current.rotation.x = -Math.sin(t) * 0.6 * w;
-    if (body.current) body.current.position.y = Math.abs(Math.sin(t)) * 0.03 * w;
+    const t = clock.elapsedTime * 9;
+    const w = onSea ? 0 : walking.current;
+    const e = emoteRef.current;
+    const age = e ? (Date.now() - e.at) / 1000 : 99;
+    const act = age < 2.6 ? e!.kind : null;
+    let aL = Math.sin(t) * 0.7 * w, aR = -Math.sin(t) * 0.7 * w, aLz = 0.12, aRz = -0.12, bow = 0;
+    if (act === 'wave') { aR = -2.6; aRz = -0.3 + Math.sin(age * 14) * 0.45; }
+    if (act === 'cheers') { aR = -2.2; aL = -2.2; aRz = 0.2; aLz = -0.2; }
+    if (act === 'bow') { bow = Math.sin(Math.min(1, age / 0.6) * Math.PI / 2) * 0.7 * (age < 2 ? 1 : Math.max(0, (2.6 - age) / 0.6)); aL = 0.3; aR = -1.2; aRz = 0.6; }
+    if (act === 'handshake') { aR = -1.3 + Math.sin(age * 12) * 0.25; }
+    if (act === 'punch') { const k = (age * 2.2) % 1; aR = -2.4 + (k < 0.3 ? k / 0.3 : 1 - (k - 0.3) / 0.7) * 2.2; bow = 0.15; }
+    if (act === 'laugh') { bow = -0.15 + Math.abs(Math.sin(age * 18)) * 0.12; aL = -0.4; aR = -0.4; aLz = 0.5; aRz = -0.5; }
+    if (act === 'think') { aR = -2.0; aRz = 0.9; }
+    if (act === 'angry') { aL = -0.2; aR = -0.2; aLz = 0.6; aRz = -0.6; bow = Math.sin(age * 30) * 0.05; }
+    const lerp = (o: THREE.Object3D | null, axis: 'x' | 'z', v: number) => { if (o) o.rotation[axis] += (v - o.rotation[axis]) * 0.25; };
+    lerp(legL.current, 'x', Math.sin(t) * 0.6 * w);
+    lerp(legR.current, 'x', -Math.sin(t) * 0.6 * w);
+    lerp(armL.current, 'x', aL); lerp(armL.current, 'z', aLz);
+    lerp(armR.current, 'x', aR); lerp(armR.current, 'z', aRz);
+    lerp(torso.current, 'x', bow);
+    if (body.current) body.current.position.y = Math.abs(Math.sin(t)) * 0.035 * w;
   });
+  const coat = new THREE.Color(color).lerp(new THREE.Color('#1c1d22'), 0.35).getStyle();
   return (
     <group scale={0.55}>
       {onSea && (
-        <mesh position={[0, 0.08, 0]} scale={[0.6, 0.35, 1.1]} castShadow>
-          <cylinderGeometry args={[0.5, 0.35, 0.4, 6]} />
-          <meshStandardMaterial color="#7a5232" flatShading />
-        </mesh>
+        <group>
+          <mesh position={[0, 0.05, 0]} scale={[0.55, 0.3, 1.15]} castShadow>
+            <cylinderGeometry args={[0.5, 0.32, 0.4, 7]} />
+            <meshStandardMaterial color="#7a5232" flatShading />
+          </mesh>
+          <mesh position={[0.38, 0.25, 0]} rotation-z={-0.5}><boxGeometry args={[0.04, 0.6, 0.04]} /><meshStandardMaterial color="#5b3a22" /></mesh>
+        </group>
       )}
       <group ref={body}>
-        <mesh ref={legL} position={[-0.09, 0.25, 0]} castShadow>
-          <boxGeometry args={[0.11, 0.42, 0.12]} />
-          <meshStandardMaterial color="#22252b" flatShading />
-        </mesh>
-        <mesh ref={legR} position={[0.09, 0.25, 0]} castShadow>
-          <boxGeometry args={[0.11, 0.42, 0.12]} />
-          <meshStandardMaterial color="#22252b" flatShading />
-        </mesh>
-        <mesh position={[0, 0.68, 0]} castShadow>
-          <cylinderGeometry args={[0.17, 0.25, 0.5, 6]} />
-          <meshStandardMaterial color={color} flatShading />
-        </mesh>
-        <mesh position={[0, 0.82, 0.13]}>
-          <boxGeometry args={[0.08, 0.18, 0.04]} />
-          <meshStandardMaterial color="#f5f1e6" flatShading />
-        </mesh>
-        <mesh position={[0, 1.06, 0]} castShadow>
-          <icosahedronGeometry args={[0.16, 0]} />
-          <meshStandardMaterial color="#f0d2b0" flatShading />
-        </mesh>
-        <mesh position={[0, 1.2, 0]} castShadow>
-          <cylinderGeometry args={[0.2, 0.2, 0.03, 8]} />
-          <meshStandardMaterial color="#15161a" flatShading />
-        </mesh>
-        <mesh position={[0, 1.33, 0]} castShadow>
-          <cylinderGeometry args={[0.12, 0.13, 0.24, 8]} />
-          <meshStandardMaterial color="#15161a" flatShading />
-        </mesh>
-        <mesh position={[0, 1.25, 0]}>
-          <cylinderGeometry args={[0.135, 0.135, 0.05, 8]} />
-          <meshStandardMaterial color={color} flatShading />
-        </mesh>
-        <mesh position={[0.28, 0.5, 0.02]} castShadow>
-          <boxGeometry args={[0.07, 0.2, 0.26]} />
-          <meshStandardMaterial color="#5b3a22" flatShading />
-        </mesh>
+        <group ref={legL} position={[-0.09, 0.46, 0]}>
+          <mesh position={[0, -0.21, 0]} castShadow><boxGeometry args={[0.11, 0.42, 0.12]} /><meshStandardMaterial color="#25272d" flatShading /></mesh>
+          <mesh position={[0, -0.42, 0.04]}><boxGeometry args={[0.12, 0.05, 0.2]} /><meshStandardMaterial color="#111" flatShading /></mesh>
+        </group>
+        <group ref={legR} position={[0.09, 0.46, 0]}>
+          <mesh position={[0, -0.21, 0]} castShadow><boxGeometry args={[0.11, 0.42, 0.12]} /><meshStandardMaterial color="#25272d" flatShading /></mesh>
+          <mesh position={[0, -0.42, 0.04]}><boxGeometry args={[0.12, 0.05, 0.2]} /><meshStandardMaterial color="#111" flatShading /></mesh>
+        </group>
+        <group ref={torso} position={[0, 0.46, 0]}>
+          {/* redingote */}
+          <mesh position={[0, 0.24, 0]} castShadow><cylinderGeometry args={[0.16, 0.22, 0.5, 7]} /><meshStandardMaterial color={coat} flatShading /></mesh>
+          <mesh position={[0, 0.0, -0.05]} castShadow><cylinderGeometry args={[0.22, 0.25, 0.14, 7, 1, true, Math.PI * 0.6, Math.PI * 0.8]} /><meshStandardMaterial color={coat} flatShading side={THREE.DoubleSide} /></mesh>
+          <mesh position={[0, 0.34, 0.135]}><boxGeometry args={[0.1, 0.2, 0.04]} /><meshStandardMaterial color="#f5f1e6" flatShading /></mesh>
+          <mesh position={[0, 0.4, 0.16]}><boxGeometry args={[0.08, 0.04, 0.02]} /><meshStandardMaterial color={color} flatShading /></mesh>
+          {/* écharpe diplomatique */}
+          <mesh position={[0, 0.22, 0.02]} rotation-z={0.6}><boxGeometry args={[0.06, 0.55, 0.42]} /><meshStandardMaterial color={color} flatShading /></mesh>
+          {/* bras */}
+          <group ref={armL} position={[-0.2, 0.44, 0]}>
+            <mesh position={[0, -0.18, 0]} castShadow><boxGeometry args={[0.09, 0.36, 0.1]} /><meshStandardMaterial color={coat} flatShading /></mesh>
+            <mesh position={[0, -0.38, 0]}><icosahedronGeometry args={[0.05, 0]} /><meshStandardMaterial color="#f0d2b0" flatShading /></mesh>
+          </group>
+          <group ref={armR} position={[0.2, 0.44, 0]}>
+            <mesh position={[0, -0.18, 0]} castShadow><boxGeometry args={[0.09, 0.36, 0.1]} /><meshStandardMaterial color={coat} flatShading /></mesh>
+            <mesh position={[0, -0.38, 0]}><icosahedronGeometry args={[0.05, 0]} /><meshStandardMaterial color="#f0d2b0" flatShading /></mesh>
+            <mesh position={[0.02, -0.45, 0.02]} castShadow><boxGeometry args={[0.07, 0.17, 0.24]} /><meshStandardMaterial color="#5b3a22" flatShading /></mesh>
+          </group>
+          {/* tête */}
+          <mesh position={[0, 0.62, 0]} castShadow><icosahedronGeometry args={[0.16, 1]} /><meshStandardMaterial color="#f0d2b0" flatShading /></mesh>
+          <mesh position={[0, 0.57, 0.15]}><boxGeometry args={[0.14, 0.03, 0.03]} /><meshStandardMaterial color="#3b2a1d" flatShading /></mesh>
+          <mesh position={[-0.05, 0.65, 0.145]}><boxGeometry args={[0.025, 0.025, 0.01]} /><meshStandardMaterial color="#111" /></mesh>
+          <mesh position={[0.05, 0.65, 0.145]}><boxGeometry args={[0.025, 0.025, 0.01]} /><meshStandardMaterial color="#111" /></mesh>
+          {/* haut-de-forme */}
+          <mesh position={[0, 0.76, 0]} castShadow><cylinderGeometry args={[0.21, 0.21, 0.03, 10]} /><meshStandardMaterial color="#15161a" flatShading /></mesh>
+          <mesh position={[0, 0.9, 0]} castShadow><cylinderGeometry args={[0.13, 0.14, 0.26, 10]} /><meshStandardMaterial color="#15161a" flatShading /></mesh>
+          <mesh position={[0, 0.81, 0]}><cylinderGeometry args={[0.142, 0.142, 0.05, 10]} /><meshStandardMaterial color={color} flatShading /></mesh>
+        </group>
       </group>
     </group>
   );
@@ -119,6 +147,11 @@ export function DiplomatAvatar({ a, isMe, inPalace }: { a: Avatar; isMe: boolean
   const last = useRef(new THREE.Vector3(a.x, 0, a.z));
   const emoteRef = useRef<THREE.Group>(null);
   const color = POWER_INFO[a.power].color;
+  useLayoutEffect(() => {
+    // position initiale posée une seule fois : ensuite seule l'animation la modifie (pas de retour au niveau 0)
+    g.current?.position.set(a.x, inPalace ? 0 : groundAt(a.x, a.z), a.z);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useFrame((_, dt) => {
     if (!g.current) return;
     const tx = isMe ? local.x : a.x, tz = isMe ? local.z : a.z;
@@ -127,7 +160,7 @@ export function DiplomatAvatar({ a, isMe, inPalace }: { a: Avatar; isMe: boolean
     if (!isMe) { p.x += (tx - p.x) * Math.min(1, dt * 10); p.z += (tz - p.z) * Math.min(1, dt * 10); }
     else { p.x = tx; p.z = tz; }
     const ground = inPalace ? 0 : groundAt(p.x, p.z);
-    p.y += (ground - p.y) * Math.min(1, dt * 12);
+    p.y = ground > p.y ? ground : p.y + (ground - p.y) * Math.min(1, dt * 10);
     let dr = rot - g.current.rotation.y;
     while (dr > Math.PI) dr -= Math.PI * 2;
     while (dr < -Math.PI) dr += Math.PI * 2;
@@ -141,11 +174,11 @@ export function DiplomatAvatar({ a, isMe, inPalace }: { a: Avatar; isMe: boolean
       emoteRef.current.position.y = 1.15 + Math.min(age, 0.4) * 0.5 + Math.sin(age * 6) * 0.03;
     }
   });
-  const onSea = !inPalace && groundAt(a.x, a.z) < LAND_H * 0.5;
+  const onSea = !inPalace && groundAt(isMe ? local.x : a.x, isMe ? local.z : a.z) < LAND_H * 0.5;
   return (
-    <group ref={g} position={[a.x, 0, a.z]}>
+    <group ref={g}>
       <group rotation-y={0}>
-        <DiplomatModel color={color} walking={walking} onSea={onSea} />
+        <DiplomatModel color={color} walking={walking} onSea={onSea} emote={a.emote} />
       </group>
       <group rotation-y={0}>
         <Label text={`${a.mic ? (a.speaking ? '🔊 ' : '🎙 ') : ''}${a.name}`} y={0.98} height={0.2} bg={isMe ? 'rgba(224,180,60,0.92)' : 'rgba(20,24,32,0.78)'} fg={isMe ? '#1d1608' : '#fff'} />
@@ -167,20 +200,50 @@ export function DiplomatAvatar({ a, isMe, inPalace }: { a: Avatar; isMe: boolean
 export function PalaceBuilding({ power, count, closed, onClick }: { power: Power; count: number; closed: boolean; onClick?: () => void }) {
   const [x, z] = PALACE_XZ[power];
   const color = POWER_INFO[power].color;
-  const flag = useRef<THREE.Mesh>(null);
-  useFrame(({ clock }) => { if (flag.current) flag.current.rotation.y = Math.sin(clock.elapsedTime * 2 + x) * 0.3; });
+  const fountain = useRef<THREE.Mesh>(null);
+  useFrame(({ clock }) => { if (fountain.current) fountain.current.scale.y = 1 + Math.sin(clock.elapsedTime * 6) * 0.15; });
+  const stone = '#efe6d2', trim = '#d6c9a8';
   return (
-    <group position={[x, LAND_H, z]} onClick={(e) => { e.stopPropagation(); onClick?.(); }}>
-      <mesh position={[0, 0.03, 0]} receiveShadow><boxGeometry args={[1.1, 0.06, 0.8]} /><meshStandardMaterial color="#d8cfb8" flatShading /></mesh>
-      <mesh position={[0, 0.25, 0]} castShadow><boxGeometry args={[0.9, 0.4, 0.55]} /><meshStandardMaterial color="#efe6d2" flatShading /></mesh>
-      <mesh position={[0, 0.52, 0]} castShadow rotation-y={Math.PI / 4}><coneGeometry args={[0.55, 0.22, 4]} /><meshStandardMaterial color={color} flatShading /></mesh>
-      {[-0.32, -0.16, 0.16, 0.32].map((cx) => (
-        <mesh key={cx} position={[cx, 0.22, 0.3]} castShadow><cylinderGeometry args={[0.03, 0.03, 0.36, 5]} /><meshStandardMaterial color="#fbf6ea" flatShading /></mesh>
+    <group position={[x, LAND_H, z]} rotation-y={0} scale={0.68} onClick={(e) => { e.stopPropagation(); onClick?.(); }}>
+      {/* parvis et jardins */}
+      <mesh position={[0, 0.02, 0.15]} receiveShadow><boxGeometry args={[1.7, 0.04, 1.3]} /><meshStandardMaterial color="#cfc6ae" flatShading /></mesh>
+      {[-0.65, 0.65].map((hx) => (
+        <mesh key={hx} position={[hx, 0.07, 0.62]} castShadow><boxGeometry args={[0.3, 0.08, 0.16]} /><meshStandardMaterial color="#3f7d45" flatShading /></mesh>
       ))}
-      <mesh position={[0, 0.16, 0.28]}><boxGeometry args={[0.16, 0.24, 0.02]} /><meshStandardMaterial color="#5b3a22" /></mesh>
-      <mesh position={[0, 0.82, 0]}><cylinderGeometry args={[0.012, 0.012, 0.4, 4]} /><meshStandardMaterial color="#444" /></mesh>
-      <mesh ref={flag} position={[0.1, 0.94, 0]}><boxGeometry args={[0.2, 0.12, 0.01]} /><meshStandardMaterial color={color} side={THREE.DoubleSide} /></mesh>
-      <Label text={`${closed ? '🔒 ' : ''}Palais · ${POWER_INFO[power].name}${count ? `  👥 ${count}` : ''}`} y={1.25} height={0.2} bg="rgba(250,244,230,0.92)" fg="#2b2418" />
+      <mesh position={[0, 0.06, 0.62]}><cylinderGeometry args={[0.16, 0.18, 0.06, 10]} /><meshStandardMaterial color={trim} flatShading /></mesh>
+      <mesh position={[0, 0.08, 0.62]}><cylinderGeometry args={[0.13, 0.13, 0.02, 10]} /><meshStandardMaterial color="#5aa3d6" /></mesh>
+      <mesh ref={fountain} position={[0, 0.14, 0.62]}><coneGeometry args={[0.03, 0.14, 5]} /><meshStandardMaterial color="#cfe9fb" transparent opacity={0.8} /></mesh>
+      {/* ailes */}
+      {[-0.52, 0.52].map((wx) => (
+        <group key={wx} position={[wx, 0, -0.12]}>
+          <mesh position={[0, 0.2, 0]} castShadow><boxGeometry args={[0.5, 0.36, 0.5]} /><meshStandardMaterial color={stone} flatShading /></mesh>
+          <mesh position={[0, 0.41, 0]} castShadow><boxGeometry args={[0.54, 0.06, 0.54]} /><meshStandardMaterial color={trim} flatShading /></mesh>
+          <mesh position={[0, 0.5, 0]} castShadow rotation-y={Math.PI / 4}><coneGeometry args={[0.36, 0.14, 4]} /><meshStandardMaterial color={color} flatShading /></mesh>
+          {[-0.14, 0, 0.14].map((wx2) => (
+            <mesh key={wx2} position={[wx2, 0.22, 0.252]}><boxGeometry args={[0.07, 0.13, 0.01]} /><meshStandardMaterial color="#3b5670" emissive="#ffcf7a" emissiveIntensity={0.25} /></mesh>
+          ))}
+        </group>
+      ))}
+      {/* corps central + portique */}
+      <mesh position={[0, 0.26, -0.12]} castShadow><boxGeometry args={[0.6, 0.48, 0.56]} /><meshStandardMaterial color={stone} flatShading /></mesh>
+      <mesh position={[0, 0.06, 0.24]} castShadow><boxGeometry args={[0.6, 0.06, 0.2]} /><meshStandardMaterial color={trim} flatShading /></mesh>
+      <mesh position={[0, 0.03, 0.36]}><boxGeometry args={[0.44, 0.03, 0.08]} /><meshStandardMaterial color={trim} flatShading /></mesh>
+      {[-0.22, -0.075, 0.075, 0.22].map((cx) => (
+        <mesh key={cx} position={[cx, 0.27, 0.27]} castShadow><cylinderGeometry args={[0.025, 0.03, 0.38, 6]} /><meshStandardMaterial color="#fbf6ea" flatShading /></mesh>
+      ))}
+      <mesh position={[0, 0.5, 0.25]} rotation-x={0} castShadow><boxGeometry args={[0.62, 0.06, 0.2]} /><meshStandardMaterial color={trim} flatShading /></mesh>
+      <mesh position={[0, 0.57, 0.25]} rotation-z={Math.PI / 2} rotation-y={Math.PI / 2} scale={[1, 1, 1]} castShadow>
+        <cylinderGeometry args={[0.1, 0.1, 0.62, 3]} /><meshStandardMaterial color={stone} flatShading />
+      </mesh>
+      <mesh position={[0, 0.16, 0.17]}><boxGeometry args={[0.13, 0.22, 0.02]} /><meshStandardMaterial color="#5b3a22" /></mesh>
+      {/* dôme */}
+      <mesh position={[0, 0.56, -0.12]} castShadow><cylinderGeometry args={[0.2, 0.22, 0.14, 10]} /><meshStandardMaterial color={trim} flatShading /></mesh>
+      <mesh position={[0, 0.63, -0.12]} castShadow><sphereGeometry args={[0.2, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2]} /><meshStandardMaterial color={color} flatShading metalness={0.2} /></mesh>
+      <mesh position={[0, 0.88, -0.12]}><coneGeometry args={[0.03, 0.1, 5]} /><meshStandardMaterial color="#e0b43c" /></mesh>
+      {/* mât et drapeau */}
+      <mesh position={[0, 1.08, -0.12]}><cylinderGeometry args={[0.01, 0.012, 0.4, 4]} /><meshStandardMaterial color="#444" /></mesh>
+      <group position={[0, 1.24, -0.12]}><ClothFlag color={color} width={0.3} height={0.18} /></group>
+      <Label text={`${closed ? '🔒 ' : ''}Palais · ${POWER_INFO[power].name}${count ? `  👥 ${count}` : ''}`} y={1.55} height={0.2} bg="rgba(250,244,230,0.92)" fg="#2b2418" />
     </group>
   );
 }

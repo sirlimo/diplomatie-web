@@ -25,7 +25,19 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
   const [tab, setTab] = useState<Tab>('orders');
   const [replay, setReplay] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
-  const [mode, setMode] = useState<ViewMode>('orders');
+  const [mode, setModeRaw] = useState<ViewMode>('orders');
+  const [clouds, setClouds] = useState(0);
+  const modeRef = useRef<ViewMode>('orders');
+  const switching = useRef(false);
+  /** Change de mode derrière un rideau de nuages : on bascule quand ils couvrent l'écran. */
+  const setMode = (next: ViewMode | ((m: ViewMode) => ViewMode)) => {
+    const m = typeof next === 'function' ? next(modeRef.current) : next;
+    if (m === modeRef.current || switching.current) return;
+    switching.current = true;
+    setClouds(Date.now());
+    setTimeout(() => { modeRef.current = m; setModeRaw(m); }, 420);
+    setTimeout(() => { switching.current = false; setClouds(0); }, 1250);
+  };
   const [presence, setPresence] = useState<PresencePayload>({ avatars: [], palaceCounts: {} });
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [knocks, setKnocks] = useState<{ from: Power; name: string }[]>([]);
@@ -187,14 +199,19 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
   const replayRecord = replay !== null ? game.history[replay] : null;
   const shownState = replayRecord ? replayRecord.state : state;
   const arrows: ArrowSpec[] = replayRecord
-    ? replayRecord.orders.map((o) => ({ order: o.order, power: o.power, result: o.result }))
-    : my ? draft.map((o) => ({ order: o, power: my })) : [];
+    ? replayRecord.orders.map((o) => ({ order: o.order, power: o.power, result: o.result, unitType: o.unitType }))
+    : my ? draft.map((o) => {
+      const loc = 'loc' in o ? o.loc.split('/')[0] : '';
+      const u = state.units.find((x) => x.loc.split('/')[0] === loc) ?? state.dislodged.find((d) => d.unit.loc.split('/')[0] === loc)?.unit;
+      return { order: o, power: my, unitType: o.type === 'B' ? o.unit : u?.type };
+    }) : [];
   const hl = canOrder && my && effMode === 'orders' ? highlights(state, my, editor) : [];
   const timeLeft = game.deadlineAt ? Math.max(0, game.deadlineAt - now) : null;
   const closed = Object.fromEntries(Object.entries(game.social?.spaces ?? {}).map(([p, r]) => [p, r.closed])) as Partial<Record<Power, boolean>>;
 
   return (
     <div className={`game mode-${effMode}`}>
+      {clouds > 0 && <div key={clouds} className="clouds" aria-hidden><i /><i /><i /><i /><i /><i /></div>}
       <div className="board">
         <Board3D
           state={shownState}
@@ -206,6 +223,7 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
           anim={anim}
           onAnimDone={onAnimDone}
           mode={effMode}
+          onZoomMode={canDiplomat && cinema === null ? setMode : undefined}
           cinematic={cinema !== null}
           avatars={presence.avatars}
           mySid={socket.id}
@@ -226,7 +244,7 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
           <span>{replayRecord ? `Historique · ${phaseLabel(replayRecord.state)}` : phaseLabel(state)}</span>
         </div>
         {canDiplomat && (
-          <div className="mode-switch" title="Touche Tab pour basculer">
+          <div className="mode-switch" title="Zoome sur la carte pour prendre ton diplomate, dézoome pour les ordres (ou touche Tab)">
             <button className={effMode === 'orders' ? 'on' : ''} onClick={() => setMode('orders')}>🗺️ Ordres</button>
             <button className={effMode === 'diplomat' ? 'on' : ''} onClick={() => setMode('diplomat')}>🎩 Diplomate</button>
           </div>
@@ -305,9 +323,11 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
           </div>
           {!inPalace && <NearPalace onEnter={onPalaceClick} />}
           <Nearby avatars={presence.avatars} />
-          <p className="dock-hint">ZQSD ou flèches pour marcher (Maj pour courir) · clic pour aller quelque part · clic sur un palais pour y entrer · Tab pour revenir aux ordres</p>
+          <p className="dock-hint">ZQSD ou flèches pour marcher (Maj pour courir) · clic pour aller quelque part · clic sur un palais pour y entrer · dézoome (molette) ou Tab pour revenir aux ordres</p>
         </div>
       )}
+
+      {canDiplomat && effMode === 'orders' && cinema === null && !anim && <div className="zoom-hint">🔍 Zoome sur la carte pour prendre ton diplomate</div>}
 
       <div className="toasts">
         {toasts.map((t) => <div key={t.id} className={`toast ${t.kind ?? ''}`}>{t.text}</div>)}

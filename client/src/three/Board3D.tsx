@@ -10,16 +10,17 @@ import {
 import { ClosedZones, DiplomatAvatar, LocalDiplomatController, PalaceBuilding, Pigeons } from './Diplomats';
 import { PalaceRoom } from './PalaceRoom';
 import { local } from '../localDiplomat';
-import { PALACE_SIZE } from '@diplo/shared';
+import { PALACE_SIZE, fleetPos, surfaceAt } from '@diplo/shared';
 import { LAND_H, MAP, SEA_H, heightOf, posOf, type Ring } from '../mapGeo';
 import { Decor } from './Decor';
-import { ArmyModel, FleetModel } from './UnitModels';
+import { ArmyModel, ClothFlag, FleetModel, SteamshipModel, TankModel, idleAnim, type UnitAnim } from './UnitModels';
 import { Weather } from './Weather';
 
 export interface ArrowSpec {
   order: Order;
   power: Power;
   result?: OrderResult;
+  unitType?: 'A' | 'F';
 }
 
 export interface BoardProps {
@@ -32,6 +33,8 @@ export interface BoardProps {
   anim?: { record: PhaseRecord; key: number } | null;
   onAnimDone?: () => void;
   mode?: 'orders' | 'diplomat';
+  /** Appelé quand le zoom franchit un seuil (seulement si le joueur a un diplomate). */
+  onZoomMode?: (m: 'orders' | 'diplomat') => void;
   cinematic?: boolean;
   avatars?: Avatar[];
   mySid?: string;
@@ -61,25 +64,55 @@ function extrude(polys: Ring[][], depth: number) {
   return g;
 }
 
+/** Seuils du zoom : en dessous de ZOOM_IN, le diplomate prend la main ; au-delà de ZOOM_OUT, retour aux ordres. */
+export const ZOOM_IN = 13;
+export const ZOOM_OUT = 16;
+
 export function Board3D(props: BoardProps) {
+  const me = props.avatars?.find((a) => a.sid === props.mySid);
+  const inPalace = !!me && me.place !== 'map' && props.mode === 'diplomat';
+  const diplo = props.mode === 'diplomat';
   return (
     <Canvas shadows camera={{ position: [7, 28, 21], fov: 45, near: 0.1, far: 400 }} dpr={[1, 2]}>
-      <OrbitControls makeDefault target={[7, 0, -3]} maxPolarAngle={props.mode === 'diplomat' ? 1.4 : 1.25}
-        minDistance={props.mode === 'diplomat' ? 1.5 : 6} maxDistance={props.mode === 'diplomat' ? 16 : 60} enableDamping
-        autoRotate={!!props.cinematic} autoRotateSpeed={0.6} />
+      <OrbitControls makeDefault target={[7, 0, -3]} maxPolarAngle={diplo ? 1.4 : 1.25}
+        minDistance={diplo ? 1.5 : props.onZoomMode ? 5 : 6} maxDistance={inPalace ? 11 : diplo ? ZOOM_OUT + 3 : 60} enableDamping
+        zoomToCursor={!diplo} autoRotate={!!props.cinematic} autoRotateSpeed={0.6} />
       <CameraModes mode={props.mode ?? 'orders'} cinematic={!!props.cinematic} />
+      {props.onZoomMode && !props.cinematic && !inPalace && <ZoomWatcher mode={props.mode ?? 'orders'} onZoomMode={props.onZoomMode} />}
       <Inside {...props} />
     </Canvas>
   );
 }
 
+/** Surveille la distance caméra–cible et demande le changement de mode quand on franchit un seuil. */
+function ZoomWatcher({ mode, onZoomMode }: { mode: 'orders' | 'diplomat'; onZoomMode: (m: 'orders' | 'diplomat') => void }) {
+  const { camera, controls } = useThree() as unknown as { camera: THREE.Camera; controls: { target: THREE.Vector3 } | null };
+  const asked = useRef<string | null>(null);
+  const since = useRef(performance.now());
+  useEffect(() => { asked.current = null; since.current = performance.now(); }, [mode]);
+  useFrame(() => {
+    if (!controls || asked.current || performance.now() - since.current < 800) return;
+    const d = camera.position.distanceTo(controls.target);
+    (window as unknown as { __zoomD: number }).__zoomD = d;
+    if (mode === 'orders' && d < ZOOM_IN) { asked.current = 'diplomat'; onZoomMode('diplomat'); }
+    else if (mode === 'diplomat' && d > ZOOM_OUT) { asked.current = 'orders'; onZoomMode('orders'); }
+  });
+  return null;
+}
+
 /** Remet la vue d'ensemble quand on revient au mode Ordres. */
 function CameraModes({ mode, cinematic }: { mode: string; cinematic: boolean }) {
   const { camera, controls } = useThree() as unknown as { camera: THREE.Camera; controls: { target: THREE.Vector3; update: () => void } | null };
+  const first = useRef(true);
   useEffect(() => {
     if ((mode === 'orders' || cinematic) && controls) {
-      camera.position.set(cinematic ? 2 : 7, cinematic ? 22 : 28, cinematic ? 24 : 21);
-      controls.target.set(cinematic ? 4 : 7, 0, -3);
+      // au retour du mode diplomate, on recule au-dessus de l'endroit où l'on était
+      const t = first.current || cinematic ? new THREE.Vector3(cinematic ? 4 : 7, 0, -3) : controls.target.clone().setY(0);
+      first.current = false;
+      t.x = Math.max(-8, Math.min(20, t.x)); t.z = Math.max(-14, Math.min(8, t.z));
+      if (cinematic) camera.position.set(2, 22, 24);
+      else camera.position.set(t.x, 22, t.z + 16);
+      controls.target.copy(t);
       controls.update();
     }
   }, [mode, cinematic, camera, controls]);
@@ -145,7 +178,7 @@ function Scene({ state, arrows, highlights, selected, onProvinceClick, onHover, 
       {anim
         ? <AnimatedUnits key={anim.key} record={anim.record} after={state} onDone={onAnimDone} onProvinceClick={onProvinceClick} />
         : <Units units={state.units} dislodged={state.dislodged.map((d) => d.unit)} selected={selected} onProvinceClick={onProvinceClick} />}
-      {(anim ? anim.record.orders.map((o) => ({ order: o.order, power: o.power, result: o.result })) : arrows).map((a, i) => <OrderArrow key={i} spec={a} />)}
+      {(anim ? anim.record.orders.map((o) => ({ order: o.order, power: o.power, result: o.result, unitType: o.unitType })) : arrows).map((a, i) => <OrderArrow key={i} spec={a} />)}
       <Weather season={shownState.season} />
       {POWERS.map((p) => (
         <PalaceBuilding key={p} power={p} count={palaceCounts?.[p] ?? 0} closed={!!closed?.[p]} onClick={() => onPalaceClick?.(p)} />
@@ -241,30 +274,51 @@ function Borders() {
   );
 }
 
+/** Mât et drapeau d'un centre : le drapeau flotte, s'abaisse puis remonte aux couleurs du nouveau propriétaire. */
+function CenterFlag({ prov, owner }: { prov: string; owner?: Power }) {
+  const [shown, setShown] = useState<Power | undefined>(owner);
+  const cloth = useRef<THREE.Group>(null);
+  const phase = useRef<{ t0: number; next?: Power } | null>(null);
+  useEffect(() => {
+    if (owner !== shown) phase.current = { t0: performance.now(), next: owner };
+  }, [owner, shown]);
+  useFrame(() => {
+    if (!cloth.current) return;
+    const top = 0.62, bottom = 0.16;
+    const p = phase.current;
+    if (!p) { cloth.current.position.y = top; return; }
+    const t = (performance.now() - p.t0) / 1000;
+    if (t < 0.7) cloth.current.position.y = top - (top - bottom) * (t / 0.7);
+    else {
+      if (shown !== p.next) setShown(p.next);
+      const k = Math.min(1, (t - 0.7) / 1.0);
+      cloth.current.position.y = bottom + (top - bottom) * (1 - (1 - k) ** 2);
+      if (k >= 1) phase.current = null;
+    }
+  });
+  const [x, y, z] = posOf(prov);
+  return (
+    <group position={[x + 0.45, y, z + 0.3]}>
+      <mesh position={[0, 0.06, 0]} castShadow>
+        <cylinderGeometry args={[0.16, 0.2, 0.12, 6]} />
+        <meshStandardMaterial color="#d9cfb4" flatShading />
+      </mesh>
+      <mesh position={[0, 0.4, 0]} castShadow>
+        <cylinderGeometry args={[0.014, 0.018, 0.62, 5]} />
+        <meshStandardMaterial color="#5b4a35" />
+      </mesh>
+      <mesh position={[0, 0.72, 0]}><icosahedronGeometry args={[0.025, 0]} /><meshStandardMaterial color="#e0b43c" /></mesh>
+      <group ref={cloth} position={[0, 0.62, 0]}>
+        <ClothFlag color={shown ? POWER_INFO[shown].color : '#f4f1e8'} />
+      </group>
+    </group>
+  );
+}
+
 function SupplyCenters({ state }: { state: GameState }) {
   return (
     <group>
-      {PROVINCES.filter((p) => p.sc).map((p) => {
-        const [x, y, z] = posOf(p.id);
-        const owner = state.centers[p.id];
-        const col = owner ? POWER_INFO[owner].color : '#f4f1e8';
-        return (
-          <group key={p.id} position={[x + 0.45, y, z + 0.3]}>
-            <mesh position={[0, 0.06, 0]} castShadow>
-              <cylinderGeometry args={[0.16, 0.2, 0.12, 6]} />
-              <meshStandardMaterial color="#d9cfb4" flatShading />
-            </mesh>
-            <mesh position={[0, 0.35, 0]} castShadow>
-              <cylinderGeometry args={[0.018, 0.018, 0.5, 4]} />
-              <meshStandardMaterial color="#5b4a35" />
-            </mesh>
-            <mesh position={[0.11, 0.5, 0]} castShadow>
-              <boxGeometry args={[0.22, 0.14, 0.02]} />
-              <meshStandardMaterial color={col} flatShading />
-            </mesh>
-          </group>
-        );
-      })}
+      {PROVINCES.filter((p) => p.sc).map((p) => <CenterFlag key={p.id} prov={p.id} owner={state.centers[p.id]} />)}
     </group>
   );
 }
@@ -308,11 +362,14 @@ function Labels({ small }: { small?: boolean }) {
   );
 }
 
-function UnitMesh({ unit, dislodged, selected }: { unit: Unit; dislodged?: boolean; selected?: boolean }) {
+/** Position d'une unité : les flottes sont posées en mer, au large de leur côte. */
+export const unitPos = (type: 'A' | 'F', loc: string): [number, number, number] => (type === 'F' ? fleetPos(loc) : posOf(loc));
+
+function UnitMesh({ unit, dislodged, selected, anim }: { unit: Unit; dislodged?: boolean; selected?: boolean; anim?: React.MutableRefObject<UnitAnim> }) {
   const color = POWER_INFO[unit.power].color;
   return (
     <group>
-      {unit.type === 'A' ? <ArmyModel color={color} /> : <FleetModel color={color} />}
+      {unit.type === 'A' ? <TankModel color={color} anim={anim} /> : <SteamshipModel color={color} anim={anim} />}
       {selected && (
         <mesh rotation-x={-Math.PI / 2} position={[0, 0.02, 0]}>
           <ringGeometry args={[0.42, 0.52, 24]} />
@@ -329,16 +386,26 @@ function UnitMesh({ unit, dislodged, selected }: { unit: Unit; dislodged?: boole
   );
 }
 
+/** Orientation de repos : les chars regardent vers le sud, les navires suivent la côte. */
+function restYaw(u: Unit): number {
+  if (u.type === 'F') {
+    const [x, , z] = unitPos('F', u.loc);
+    const [cx, , cz] = posOf(u.loc);
+    return Math.atan2(x - cx, z - cz) + Math.PI / 2;
+  }
+  return 0.35;
+}
+
 function Units({ units, dislodged, selected, onProvinceClick }: { units: Unit[]; dislodged: Unit[]; selected?: string; onProvinceClick?: (p: string) => void }) {
   return (
     <group>
       {units.map((u) => (
-        <group key={`${u.power}-${u.loc}`} position={posOf(u.loc)} onClick={(e) => { e.stopPropagation(); onProvinceClick?.(provOf(u.loc)); }}>
+        <group key={`${u.power}-${u.loc}`} position={unitPos(u.type, u.loc)} rotation-y={restYaw(u)} onClick={(e) => { e.stopPropagation(); onProvinceClick?.(provOf(u.loc)); }}>
           <UnitMesh unit={u} selected={selected === u.loc} />
         </group>
       ))}
       {dislodged.map((u) => {
-        const [x, y, z] = posOf(u.loc);
+        const [x, y, z] = unitPos(u.type, u.loc);
         return (
           <group key={`d-${u.loc}`} position={[x + 0.5, y, z - 0.4]} scale={0.8} onClick={(e) => { e.stopPropagation(); onProvinceClick?.(provOf(u.loc)); }}>
             <UnitMesh unit={u} dislodged selected={selected === u.loc} />
@@ -349,10 +416,18 @@ function Units({ units, dislodged, selected, onProvinceClick }: { units: Unit[];
   );
 }
 
-const ANIM_MS = 4200;
+const ANIM_MS = 4600;
 const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 
-/** Rejoue la résolution d'une phase : déplacements, rebonds, délogements, constructions. */
+type AnimKind = 'stay' | 'move' | 'bounce' | 'dislodged' | 'build' | 'disband';
+interface AnimItem {
+  unit: Unit; from: THREE.Vector3; to: THREE.Vector3; kind: AnimKind;
+  heading: number; // direction du déplacement
+  fire?: THREE.Vector3; // cible d'un tir (attaque ou soutien)
+  anim: React.MutableRefObject<UnitAnim>;
+}
+
+/** Rejoue la résolution d'une phase : les chars roulent et tirent, les navires fument, les délogés reculent. */
 function AnimatedUnits({ record, onDone, onProvinceClick }: { record: PhaseRecord; after: GameState; onDone?: () => void; onProvinceClick?: (p: string) => void }) {
   const start = useRef<number | null>(null);
   const refs = useRef<(THREE.Group | null)[]>([]);
@@ -360,27 +435,41 @@ function AnimatedUnits({ record, onDone, onProvinceClick }: { record: PhaseRecor
 
   const items = useMemo(() => {
     const st = record.state;
-    const list: { unit: Unit; from: THREE.Vector3; to: THREE.Vector3; kind: 'stay' | 'move' | 'bounce' | 'dislodged' | 'build' | 'disband' }[] = [];
-    const v = (loc: string) => new THREE.Vector3(...posOf(loc));
+    const list: AnimItem[] = [];
+    const v = (type: 'A' | 'F', loc: string) => new THREE.Vector3(...unitPos(type, loc));
+    const occupied = new Set(st.units.map((u) => provOf(u.loc)));
+    const mk = (unit: Unit, from: THREE.Vector3, to: THREE.Vector3, kind: AnimKind, fire?: THREE.Vector3): AnimItem => ({
+      unit, from, to, kind, fire,
+      heading: from.distanceTo(to) > 0.01 ? Math.atan2(to.x - from.x, to.z - from.z) : restYaw(unit),
+      anim: { current: idleAnim() },
+    });
     const base = st.phase === 'R' ? st.dislodged.map((d) => d.unit) : st.units;
     for (const u of base) {
       const o = record.orders.find((x) => 'loc' in x.order && provOf(x.order.loc) === provOf(u.loc) && x.power === u.power);
-      const from = v(u.loc);
+      const from = v(u.type, u.loc);
       if (st.phase === 'R') {
-        if (o?.order.type === 'R' && o.result === 'ok') list.push({ unit: u, from, to: v(o.order.to), kind: 'move' });
-        else list.push({ unit: u, from, to: from, kind: 'disband' });
+        if (o?.order.type === 'R' && o.result === 'ok') list.push(mk(u, from, v(u.type, o.order.to), 'move'));
+        else list.push(mk(u, from, from, 'disband'));
         continue;
       }
-      if (st.phase === 'A' && o?.order.type === 'D') { list.push({ unit: u, from, to: from, kind: 'disband' }); continue; }
-      if (o?.order.type === 'M' && o.result === 'ok') list.push({ unit: u, from, to: v(o.order.to), kind: 'move' });
-      else if (o?.order.type === 'M') list.push({ unit: u, from, to: v(o.order.to), kind: o.dislodged ? 'dislodged' : 'bounce' });
-      else list.push({ unit: u, from, to: from, kind: o?.dislodged ? 'dislodged' : 'stay' });
+      if (st.phase === 'A' && o?.order.type === 'D') { list.push(mk(u, from, from, 'disband')); continue; }
+      if (o?.order.type === 'M') {
+        const to = v(u.type, o.order.to);
+        const attack = occupied.has(provOf(o.order.to)) ? to : undefined;
+        if (o.result === 'ok') list.push(mk(u, from, to, 'move', attack));
+        else list.push(mk(u, from, to, o.dislodged ? 'dislodged' : 'bounce', to));
+      } else if (o?.order.type === 'S') {
+        const target = new THREE.Vector3(...posOf(o.order.to ?? o.order.target));
+        const it = mk(u, from, from, o.dislodged ? 'dislodged' : 'stay', target);
+        list.push(it);
+      } else list.push(mk(u, from, from, o?.dislodged ? 'dislodged' : 'stay'));
     }
-    if (st.phase === 'R') for (const u of st.units) list.push({ unit: u, from: v(u.loc), to: v(u.loc), kind: 'stay' });
+    if (st.phase === 'R') for (const u of st.units) { const p = v(u.type, u.loc); list.push(mk(u, p, p, 'stay')); }
     if (st.phase === 'A') for (const o of record.orders) {
       if (o.order.type === 'B' && o.result === 'ok') {
         const u: Unit = { type: o.order.unit, power: o.power, loc: o.order.loc };
-        list.push({ unit: u, from: v(u.loc), to: v(u.loc), kind: 'build' });
+        const p = v(u.type, u.loc);
+        list.push(mk(u, p, p, 'build'));
       }
     }
     return list;
@@ -393,23 +482,40 @@ function AnimatedUnits({ record, onDone, onProvinceClick }: { record: PhaseRecor
     items.forEach((it, i) => {
       const g = refs.current[i];
       if (!g) return;
-      const m = Math.min(1, Math.max(0, (t - 0.15) / 0.5)); // phase de déplacement
-      const lift = Math.sin(m * Math.PI) * 0.6;
+      const a = it.anim.current;
+      const m = Math.min(1, Math.max(0, (t - 0.2) / 0.48)); // phase de déplacement
       g.scale.setScalar(1);
-      g.rotation.set(0, 0, 0);
+      g.rotation.set(0, it.heading, 0);
+      // visée et tir au début de la phase
+      if (it.fire) {
+        const dir = Math.atan2(it.fire.x - g.position.x, it.fire.z - g.position.z);
+        let rel = dir - it.heading;
+        while (rel > Math.PI) rel -= Math.PI * 2;
+        while (rel < -Math.PI) rel += Math.PI * 2;
+        a.aim = t < 0.75 ? rel : 0;
+        if (t > 0.1 && a.fireAt < 0) a.fireAt = performance.now();
+        if (t > 0.42 && a.fireAt > 0 && performance.now() - a.fireAt > 1500 && it.kind !== 'stay') a.fireAt = performance.now();
+      } else a.aim = 0;
+      a.moving = 0;
       if (it.kind === 'move') {
         g.position.lerpVectors(it.from, it.to, ease(m));
-        g.position.y += lift;
+        a.moving = m > 0 && m < 1 ? 1 : 0;
+        // les navires restent sur l'eau, les chars suivent le relief
+        g.position.y = it.unit.type === 'F' ? SEA_H : surfaceAt(g.position.x, g.position.z);
       } else if (it.kind === 'bounce' || (it.kind === 'dislodged' && !it.from.equals(it.to))) {
-        const k = m < 0.5 ? ease(m * 2) * 0.42 : ease((1 - m) * 2) * 0.42;
+        const k = m < 0.5 ? ease(m * 2) * 0.4 : ease((1 - m) * 2) * 0.4;
         g.position.lerpVectors(it.from, it.to, k);
-        g.position.y += lift * 0.4;
-      } else g.position.copy(it.from);
-      if (it.kind === 'dislodged' && t > 0.65) {
-        const d = (t - 0.65) / 0.35;
-        g.position.x += Math.sin(d * 50) * 0.06 * (1 - d);
-        g.rotation.z = d * 0.9;
-        g.position.y -= d * 0.25;
+        g.position.y = it.unit.type === 'F' ? SEA_H : surfaceAt(g.position.x, g.position.z);
+        a.moving = m > 0 && m < 1 ? 1 : 0;
+      } else {
+        g.position.copy(it.from);
+        if (it.kind === 'stay' || it.kind === 'dislodged') g.rotation.y = it.fire ? it.heading : restYaw(it.unit);
+      }
+      if (it.kind === 'dislodged' && t > 0.68) {
+        const d = (t - 0.68) / 0.32;
+        g.position.x += Math.sin(d * 50) * 0.05 * (1 - d);
+        g.rotation.z = d * 0.7;
+        g.position.y -= d * 0.2;
       }
       if (it.kind === 'disband') {
         const d = Math.max(0, (t - 0.2) / 0.6);
@@ -424,8 +530,8 @@ function AnimatedUnits({ record, onDone, onProvinceClick }: { record: PhaseRecor
   return (
     <group>
       {items.map((it, i) => (
-        <group key={i} ref={(g) => { refs.current[i] = g; }} position={it.from} onClick={(e) => { e.stopPropagation(); onProvinceClick?.(provOf(it.unit.loc)); }}>
-          <UnitMesh unit={it.unit} dislodged={it.kind === 'dislodged'} />
+        <group key={i} ref={(g) => { refs.current[i] = g; }} onClick={(e) => { e.stopPropagation(); onProvinceClick?.(provOf(it.unit.loc)); }}>
+          <UnitMesh unit={it.unit} dislodged={it.kind === 'dislodged'} anim={it.anim} />
         </group>
       ))}
     </group>
@@ -434,12 +540,13 @@ function AnimatedUnits({ record, onDone, onProvinceClick }: { record: PhaseRecor
 
 function OrderArrow({ spec }: { spec: ArrowSpec }) {
   const { order, power, result } = spec;
+  const ut = spec.unitType ?? 'A';
   const color = POWER_INFO[power].color;
   const failed = result && result !== 'ok';
   const lift = 0.45;
   if (order.type === 'M' || order.type === 'R') {
-    const a = new THREE.Vector3(...posOf(order.loc)).setY(LAND_H + lift);
-    const b = new THREE.Vector3(...posOf(order.to)).setY(LAND_H + lift);
+    const a = new THREE.Vector3(...unitPos(ut, order.loc)).setY(LAND_H + lift);
+    const b = new THREE.Vector3(...unitPos(ut, order.to)).setY(LAND_H + lift);
     const mid = a.clone().lerp(b, 0.5).setY(LAND_H + lift + a.distanceTo(b) * 0.25);
     const end = b.clone().lerp(mid, 0.18);
     return (
@@ -451,7 +558,7 @@ function OrderArrow({ spec }: { spec: ArrowSpec }) {
     );
   }
   if (order.type === 'S') {
-    const a = new THREE.Vector3(...posOf(order.loc)).setY(LAND_H + lift);
+    const a = new THREE.Vector3(...unitPos(ut, order.loc)).setY(LAND_H + lift);
     const from = new THREE.Vector3(...posOf(order.target)).setY(LAND_H + lift);
     const b = order.to ? from.clone().lerp(new THREE.Vector3(...posOf(order.to)).setY(LAND_H + lift), 0.6) : from;
     const mid = a.clone().lerp(b, 0.5).setY(LAND_H + lift + 0.5);
@@ -476,7 +583,7 @@ function OrderArrow({ spec }: { spec: ArrowSpec }) {
     );
   }
   if (order.type === 'H') {
-    const [x, y, z] = posOf(order.loc);
+    const [x, y, z] = unitPos(ut, order.loc);
     return (
       <mesh position={[x, y + 0.03, z]} rotation-x={-Math.PI / 2}>
         <ringGeometry args={[0.5, 0.58, 6]} />

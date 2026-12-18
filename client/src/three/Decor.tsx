@@ -1,8 +1,9 @@
 // Décors iconiques low poly posés sur la carte (tour Eiffel, Big Ben, Kremlin…), montagnes et forêts.
-import { useMemo, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import type { Season } from '@diplo/shared';
+import { PALACE_XZ, PROV, PROVINCES, geoXZ, isNeutralLand, posOf, provinceAt, type Season } from '@diplo/shared';
+import { Puffs } from './UnitModels';
 import { LAND_H } from '../mapGeo';
 
 const KX = Math.cos((50 * Math.PI) / 180);
@@ -174,57 +175,487 @@ function DecidTree({ season }: { season: Season }) {
   );
 }
 
-// Positions (longitude, latitude), vérifiées pour tomber dans le bon territoire
-const MOUNTAINS: [number, number, number][] = [
-  [8.0, 46.6, 1.1], [7.0, 46.2, 0.9], [9.3, 46.6, 1], [11.0, 47.0, 1], [12.6, 46.9, 0.8], // Alpes
-  [0.5, 42.8, 0.8], [-1.0, 43.0, 0.7], [1.8, 42.6, 0.7], // Pyrénées
-  [24.5, 47.2, 0.7], [23.0, 48.3, 0.6], [25.5, 45.7, 0.7], // Carpates
-  [43.5, 43.0, 1], [41.5, 43.3, 0.9], // Caucase
-  [12.0, 64.5, 0.8], [9.5, 62.2, 0.9], [15.5, 67.5, 0.8], [7.5, 60.5, 0.7], // Scandinavie
-  [-4.8, 57.2, 0.6], // Highlands
-  [-4.0, 40.8, 0.5], [-5.5, 37.2, 0.5], // Espagne
-  [21.2, 42.8, 0.6], [20.2, 40.5, 0.5], // Balkans
-  [-4.5, 31.5, 0.7], [-6.0, 31.0, 0.7], // Atlas
-  [33.0, 37.3, 0.6], [40.0, 39.5, 0.7], // Anatolie
-];
-const PINES: [number, number][] = [
-  [15.0, 61.5], [16.5, 62.5], [14.0, 59.0], [18.5, 65.0], [26.5, 64.0], [28.5, 62.0], [25.0, 66.0], [24.0, 61.5],
-  [33.0, 61.0], [37.0, 62.5], [42.0, 64.5], [30.0, 58.5], [40.5, 58.0], [44.0, 60.0], [35.0, 57.5],
-  [10.0, 60.0], [12.0, 62.0], [29.0, 56.0], [26.0, 58.0],
-];
-const OAKS: [number, number][] = [
-  [10.0, 50.8], [9.0, 51.6], [13.0, 50.6], [18.5, 50.5], [22.0, 51.5], [27.0, 52.0], [31.0, 51.5],
-  [3.5, 47.5], [0.0, 46.5], [5.5, 49.5], [17.5, 46.0], [14.5, 48.8], [-2.0, 52.5], [25.0, 50.0],
-];
+// ---------- nouveaux monuments (archétypes paramétrables) ----------
+function Castle({ wall = '#b9b2a2', roof = '#55606e', s = 1 }: { wall?: string; roof?: string; s?: number }) {
+  return (
+    <group scale={s}>
+      <mesh position={[0, 0.17, 0]} castShadow><boxGeometry args={[0.36, 0.34, 0.36]} /><M c={wall} /></mesh>
+      {[[-0.2, -0.2], [0.2, -0.2], [-0.2, 0.2], [0.2, 0.2]].map(([x, z]) => (
+        <group key={`${x}${z}`} position={[x, 0, z]}>
+          <mesh position={[0, 0.22, 0]} castShadow><cylinderGeometry args={[0.07, 0.08, 0.44, 6]} /><M c={wall} /></mesh>
+          <mesh position={[0, 0.51, 0]} castShadow><coneGeometry args={[0.095, 0.16, 6]} /><M c={roof} /></mesh>
+        </group>
+      ))}
+      <mesh position={[0, 0.48, 0]} castShadow><boxGeometry args={[0.16, 0.3, 0.16]} /><M c={wall} /></mesh>
+      <mesh position={[0, 0.7, 0]} castShadow><coneGeometry args={[0.13, 0.18, 4]} /><M c={roof} /></mesh>
+      <mesh position={[0, 0.1, 0.182]}><boxGeometry args={[0.08, 0.13, 0.01]} /><M c="#3b2a1d" /></mesh>
+    </group>
+  );
+}
 
-export function Decor({ season }: { season: Season }) {
-  const snow = season !== 'S';
-  const trees = useMemo(() => [
-    ...PINES.map(([lo, la], i) => ({ lo, la, k: 'p', r: i * 1.7 })),
-    ...OAKS.map(([lo, la], i) => ({ lo, la, k: 'o', r: i * 2.3 })),
-  ], []);
+function Cathedral({ stone = '#cfc3a8', roof = '#5d6470', twin = false, spireColor }: { stone?: string; roof?: string; twin?: boolean; spireColor?: string }) {
   return (
     <group>
-      <At lon={1.3} lat={47.7} s={1.3}><Eiffel /></At>
-      <At lon={0.6} lat={52.0} s={1.1}><BigBen /></At>
-      <At lon={39.5} lat={55.0} s={1.3}><Kremlin /></At>
-      <At lon={12.0} lat={53.3} s={1.2}><BrandenburgGate /></At>
-      <At lon={13.3} lat={41.7}><Colosseum /></At>
-      <At lon={28.0} lat={41.0} s={1.2}><HagiaSophia /></At>
-      <At lon={15.2} lat={48.2} s={1.1} ry={0.5}><Riesenrad /></At>
-      <At lon={5.0} lat={52.8} s={1.2}><Windmill /></At>
-      <At lon={12.3} lat={45.8}><Campanile /></At>
-      <At lon={22.7} lat={38.3} s={1.2}><Parthenon /></At>
-      {MOUNTAINS.map(([lo, la, s], i) => <At key={`m${i}`} lon={lo} lat={la} s={s} ry={i}><Mountain snow={snow} /></At>)}
-      {trees.map((t, i) => (
-        <At key={`t${i}`} lon={t.lo} lat={t.la} ry={t.r}>
-          {t.k === 'p' ? (
-            <group><Tree season={season} /><group position={[0.18, 0, 0.1]} scale={0.8}><Tree season={season} /></group><group position={[-0.12, 0, 0.16]} scale={0.7}><Tree season={season} /></group></group>
-          ) : (
-            <group><DecidTree season={season} /><group position={[0.16, 0, -0.1]} scale={0.8}><DecidTree season={season} /></group></group>
-          )}
-        </At>
+      <mesh position={[0, 0.13, -0.1]} castShadow><boxGeometry args={[0.24, 0.26, 0.5]} /><M c={stone} /></mesh>
+      <mesh position={[0, 0.3, -0.1]} rotation-z={Math.PI / 4} scale={[1, 1, 1]} castShadow><boxGeometry args={[0.17, 0.17, 0.5]} /><M c={roof} /></mesh>
+      {(twin ? [-0.08, 0.08] : [0]).map((x) => (
+        <group key={x} position={[x, 0, 0.2]}>
+          <mesh position={[0, 0.26, 0]} castShadow><boxGeometry args={[twin ? 0.1 : 0.14, 0.52, twin ? 0.1 : 0.14]} /><M c={stone} /></mesh>
+          <mesh position={[0, 0.62, 0]} castShadow><coneGeometry args={[twin ? 0.07 : 0.1, 0.24, 4]} /><M c={spireColor ?? roof} /></mesh>
+        </group>
+      ))}
+      <mesh position={[0, 0.2, 0.15]}><circleGeometry args={[0.05, 8]} /><meshStandardMaterial color="#8fb7d6" emissive="#6a8fb0" emissiveIntensity={0.3} /></mesh>
+    </group>
+  );
+}
+
+function OnionChurch({ wall = '#f1ece0', domes = ['#d9a53a'], main }: { wall?: string; domes?: string[]; main?: string }) {
+  const pos: [number, number][] = [[0, 0], [-0.14, -0.12], [0.14, -0.12], [-0.14, 0.12], [0.14, 0.12]];
+  return (
+    <group>
+      <mesh position={[0, 0.13, 0]} castShadow><boxGeometry args={[0.38, 0.26, 0.38]} /><M c={wall} /></mesh>
+      {pos.slice(0, domes.length > 1 ? 5 : 1).map(([x, z], i) => {
+        const big = i === 0;
+        return (
+          <group key={i} position={[x, 0.26, z]}>
+            <mesh position={[0, big ? 0.12 : 0.07, 0]} castShadow><cylinderGeometry args={[big ? 0.07 : 0.045, big ? 0.07 : 0.045, big ? 0.24 : 0.14, 6]} /><M c={wall} /></mesh>
+            <mesh position={[0, big ? 0.3 : 0.18, 0]} scale={[1, 1.25, 1]} castShadow><sphereGeometry args={[big ? 0.09 : 0.06, 7, 5]} /><M c={big && main ? main : domes[i % domes.length]} /></mesh>
+            <mesh position={[0, big ? 0.43 : 0.27, 0]}><coneGeometry args={[0.02, 0.08, 4]} /><M c="#e0b43c" /></mesh>
+          </group>
+        );
+      })}
+    </group>
+  );
+}
+
+function Mosque({ wall = '#efe3cc', dome = '#8ea6ad' }: { wall?: string; dome?: string }) {
+  return (
+    <group>
+      <mesh position={[0, 0.1, 0]} castShadow><boxGeometry args={[0.34, 0.2, 0.34]} /><M c={wall} /></mesh>
+      <mesh position={[0, 0.2, 0]} castShadow><sphereGeometry args={[0.15, 10, 5, 0, Math.PI * 2, 0, Math.PI / 2]} /><M c={dome} /></mesh>
+      {[-0.22, 0.22].map((x) => (
+        <group key={x} position={[x, 0, 0.12]}>
+          <mesh position={[0, 0.28, 0]} castShadow><cylinderGeometry args={[0.022, 0.028, 0.56, 6]} /><M c={wall} /></mesh>
+          <mesh position={[0, 0.6, 0]}><coneGeometry args={[0.03, 0.1, 6]} /><M c={dome} /></mesh>
+        </group>
       ))}
     </group>
   );
 }
+
+function Lighthouse() {
+  const lamp = useRef<THREE.Mesh>(null);
+  useFrame(({ clock }) => { if (lamp.current) (lamp.current.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.6 + Math.sin(clock.elapsedTime * 3) * 0.5; });
+  return (
+    <group>
+      <mesh position={[0, 0.04, 0]}><cylinderGeometry args={[0.14, 0.16, 0.08, 7]} /><M c="#8a8478" /></mesh>
+      {[0, 1, 2, 3].map((i) => (
+        <mesh key={i} position={[0, 0.12 + i * 0.12, 0]} castShadow><cylinderGeometry args={[0.07 - i * 0.008, 0.078 - i * 0.008, 0.12, 8]} /><M c={i % 2 ? '#c4473b' : '#f4efe6'} /></mesh>
+      ))}
+      <mesh ref={lamp} position={[0, 0.6, 0]}><cylinderGeometry args={[0.05, 0.05, 0.08, 8]} /><meshStandardMaterial color="#fff2b0" emissive="#ffd35a" emissiveIntensity={1} /></mesh>
+      <mesh position={[0, 0.68, 0]}><coneGeometry args={[0.065, 0.08, 8]} /><M c="#2f3338" /></mesh>
+    </group>
+  );
+}
+
+function Factory() {
+  return (
+    <group>
+      <mesh position={[0, 0.1, 0]} castShadow><boxGeometry args={[0.42, 0.2, 0.26]} /><M c="#8b4a35" /></mesh>
+      {[-0.14, 0, 0.14].map((x) => <mesh key={x} position={[x, 0.24, 0]} rotation-z={0.5} castShadow><boxGeometry args={[0.12, 0.06, 0.26]} /><M c="#5d5a55" /></mesh>)}
+      {[-0.12, 0.12].map((x) => (
+        <group key={x} position={[x, 0, -0.18]}>
+          <mesh position={[0, 0.3, 0]} castShadow><cylinderGeometry args={[0.03, 0.045, 0.6, 6]} /><M c="#7a3f2d" /></mesh>
+          <Puffs count={5} origin={[0, 0.62, 0]} rise={0.6} spread={0.25} size={0.05} color="#7d7a76" rate={0.35} active={() => true} />
+        </group>
+      ))}
+    </group>
+  );
+}
+
+function Volcano() {
+  return (
+    <group>
+      <mesh position={[0, 0.25, 0]} castShadow><cylinderGeometry args={[0.1, 0.5, 0.5, 8]} /><M c="#6e5a4b" /></mesh>
+      <mesh position={[0, 0.5, 0]}><cylinderGeometry args={[0.09, 0.1, 0.02, 8]} /><meshStandardMaterial color="#ff6a2a" emissive="#ff4a00" emissiveIntensity={0.8} /></mesh>
+      <Puffs count={7} origin={[0, 0.55, 0]} rise={1.0} spread={0.4} size={0.08} color="#9b948c" rate={0.22} active={() => true} />
+    </group>
+  );
+}
+
+function LeaningTower() {
+  return (
+    <group rotation-z={0.12}>
+      {[0, 1, 2, 3, 4, 5].map((i) => (
+        <mesh key={i} position={[0, 0.06 + i * 0.1, 0]} castShadow><cylinderGeometry args={[0.085, 0.09, 0.09, 10]} /><M c={i % 2 ? '#f4efe4' : '#e6dfcf'} /></mesh>
+      ))}
+      <mesh position={[0, 0.66, 0]}><cylinderGeometry args={[0.06, 0.07, 0.08, 10]} /><M c="#f4efe4" /></mesh>
+    </group>
+  );
+}
+
+function Ruins() {
+  const cols: [number, number, number][] = [[-0.18, -0.1, 0.4], [-0.06, -0.1, 0.3], [0.06, -0.1, 0.42], [0.18, -0.1, 0.18], [-0.18, 0.1, 0.25], [0.18, 0.1, 0.38]];
+  return (
+    <group>
+      <mesh position={[0, 0.02, 0]}><boxGeometry args={[0.5, 0.04, 0.32]} /><M c="#d8cdb4" /></mesh>
+      {cols.map(([x, z, h], i) => <mesh key={i} position={[x, h / 2 + 0.04, z]} castShadow><cylinderGeometry args={[0.025, 0.03, h, 6]} /><M c="#e9e1cd" /></mesh>)}
+      <mesh position={[-0.12, 0.46, -0.1]} castShadow><boxGeometry args={[0.2, 0.04, 0.06]} /><M c="#e2d9c3" /></mesh>
+    </group>
+  );
+}
+
+function Palm({ s = 1 }: { s?: number }) {
+  return (
+    <group scale={s}>
+      <mesh position={[0, 0.18, 0]} rotation-z={0.1} castShadow><cylinderGeometry args={[0.015, 0.025, 0.36, 5]} /><M c="#8a6a45" /></mesh>
+      {[0, 1, 2, 3, 4].map((i) => (
+        <mesh key={i} position={[Math.sin(i * 1.26) * 0.08 + 0.02, 0.36, Math.cos(i * 1.26) * 0.08]} rotation={[Math.cos(i * 1.26) * 1.0, 0, -Math.sin(i * 1.26) * 1.0]} castShadow>
+          <coneGeometry args={[0.04, 0.2, 3]} /><M c="#4f8a3a" />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+function Chalet() {
+  return (
+    <group>
+      <mesh position={[0, 0.1, 0]} castShadow><boxGeometry args={[0.3, 0.2, 0.26]} /><M c="#7a5232" /></mesh>
+      <mesh position={[0, 0.27, 0]} rotation-z={Math.PI / 4} castShadow><boxGeometry args={[0.24, 0.24, 0.3]} /><M c="#4a3324" /></mesh>
+      <mesh position={[0, 0.12, 0.135]}><boxGeometry args={[0.2, 0.03, 0.02]} /><M c="#c4473b" /></mesh>
+    </group>
+  );
+}
+
+function Crane() {
+  return (
+    <group>
+      <mesh position={[0, 0.3, 0]} castShadow><boxGeometry args={[0.06, 0.6, 0.06]} /><M c="#c4473b" /></mesh>
+      <mesh position={[0.12, 0.6, 0]} castShadow><boxGeometry args={[0.5, 0.04, 0.04]} /><M c="#c4473b" /></mesh>
+      <mesh position={[0.34, 0.45, 0]}><cylinderGeometry args={[0.004, 0.004, 0.3, 3]} /><M c="#333" /></mesh>
+      <mesh position={[0.1, 0.05, 0.2]} castShadow><boxGeometry args={[0.5, 0.1, 0.12]} /><M c="#3b3f45" /></mesh>
+    </group>
+  );
+}
+
+function Trulli() {
+  const pos: [number, number][] = [[0, 0], [0.16, 0.05], [-0.15, 0.06], [0.05, -0.15]];
+  return (
+    <group>
+      {pos.map(([x, z], i) => (
+        <group key={i} position={[x, 0, z]}>
+          <mesh position={[0, 0.06, 0]} castShadow><cylinderGeometry args={[0.07, 0.075, 0.12, 8]} /><M c="#f6f2e8" /></mesh>
+          <mesh position={[0, 0.18, 0]} castShadow><coneGeometry args={[0.075, 0.14, 8]} /><M c="#8a8a86" /></mesh>
+        </group>
+      ))}
+    </group>
+  );
+}
+
+function StaveChurch() {
+  return (
+    <group>
+      {[0, 1, 2].map((i) => (
+        <group key={i} position={[0, i * 0.15, 0]}>
+          <mesh position={[0, 0.07, 0]} castShadow><boxGeometry args={[0.3 - i * 0.08, 0.12, 0.3 - i * 0.08]} /><M c="#3d2a1c" /></mesh>
+          <mesh position={[0, 0.16, 0]} castShadow rotation-y={Math.PI / 4}><coneGeometry args={[0.24 - i * 0.06, 0.1, 4]} /><M c="#2b1d14" /></mesh>
+        </group>
+      ))}
+      <mesh position={[0, 0.58, 0]}><coneGeometry args={[0.04, 0.16, 4]} /><M c="#2b1d14" /></mesh>
+    </group>
+  );
+}
+
+function Parliament() {
+  return (
+    <group>
+      <mesh position={[0, 0.1, 0]} castShadow><boxGeometry args={[0.6, 0.2, 0.2]} /><M c="#efe6d2" /></mesh>
+      <mesh position={[0, 0.25, 0]} castShadow><cylinderGeometry args={[0.08, 0.09, 0.12, 8]} /><M c="#efe6d2" /></mesh>
+      <mesh position={[0, 0.33, 0]} castShadow scale={[1, 1.3, 1]}><sphereGeometry args={[0.08, 8, 5]} /><M c="#c4473b" /></mesh>
+      <mesh position={[0, 0.46, 0]}><coneGeometry args={[0.02, 0.1, 4]} /><M c="#efe6d2" /></mesh>
+      {[-0.27, -0.13, 0.13, 0.27].map((x) => <mesh key={x} position={[x, 0.26, 0]}><coneGeometry args={[0.025, 0.14, 4]} /><M c="#efe6d2" /></mesh>)}
+    </group>
+  );
+}
+
+function Mole() {
+  return (
+    <group>
+      <mesh position={[0, 0.12, 0]} castShadow><boxGeometry args={[0.24, 0.24, 0.24]} /><M c="#d8ccb2" /></mesh>
+      <mesh position={[0, 0.33, 0]} castShadow rotation-y={Math.PI / 4}><cylinderGeometry args={[0.05, 0.17, 0.2, 4]} /><M c="#8d939a" /></mesh>
+      <mesh position={[0, 0.6, 0]} castShadow><cylinderGeometry args={[0.005, 0.04, 0.36, 6]} /><M c="#d8ccb2" /></mesh>
+    </group>
+  );
+}
+
+function BelemTower() {
+  return (
+    <group>
+      <mesh position={[0, 0.08, 0.08]} castShadow><boxGeometry args={[0.3, 0.16, 0.18]} /><M c="#efe8d8" /></mesh>
+      <mesh position={[0, 0.25, -0.05]} castShadow><boxGeometry args={[0.16, 0.5, 0.16]} /><M c="#f4eee0" /></mesh>
+      <mesh position={[0, 0.54, -0.05]}><boxGeometry args={[0.18, 0.04, 0.18]} /><M c="#e2d9c3" /></mesh>
+      {[[-0.07, -0.12], [0.07, -0.12], [-0.07, 0.02], [0.07, 0.02]].map(([x, z]) => <mesh key={`${x}${z}`} position={[x, 0.6, z]}><coneGeometry args={[0.025, 0.06, 6]} /><M c="#e2d9c3" /></mesh>)}
+    </group>
+  );
+}
+
+function Vineyard() {
+  return (
+    <group>
+      {[-0.2, -0.1, 0, 0.1, 0.2].map((z) => <mesh key={z} position={[0, 0.025, z]}><boxGeometry args={[0.5, 0.05, 0.04]} /><M c="#4e7d36" /></mesh>)}
+      <group position={[0.32, 0, -0.1]} scale={0.6}><Castle wall="#e8dcc0" roof="#5d4b8c" /></group>
+    </group>
+  );
+}
+
+function Ararat() {
+  return (
+    <group>
+      <mesh position={[0, 0.35, 0]} castShadow><coneGeometry args={[0.6, 0.7, 7]} /><M c="#7d7466" /></mesh>
+      <mesh position={[0, 0.6, 0]}><coneGeometry args={[0.25, 0.22, 7]} /><M c="#ffffff" /></mesh>
+    </group>
+  );
+}
+
+function Arch() {
+  return (
+    <group>
+      {[-0.14, 0.14].map((x) => <mesh key={x} position={[x, 0.16, 0]} castShadow><boxGeometry args={[0.08, 0.32, 0.1]} /><M c="#d9b98a" /></mesh>)}
+      <mesh position={[0, 0.35, 0]} castShadow><boxGeometry args={[0.38, 0.08, 0.1]} /><M c="#d9b98a" /></mesh>
+      <group position={[0.3, 0, 0.1]} scale={0.8}><Palm /></group>
+      <group position={[-0.3, 0, 0.12]} scale={0.7}><Palm /></group>
+    </group>
+  );
+}
+
+function Kasbah() {
+  return (
+    <group>
+      {[[0, 0, 0.18], [0.16, 0.08, 0.12], [-0.15, 0.05, 0.14], [0.05, -0.15, 0.1]].map(([x, z, h], i) => (
+        <mesh key={i} position={[x, h / 2, z]} castShadow><boxGeometry args={[0.16, h, 0.16]} /><M c="#c9895a" /></mesh>
+      ))}
+      <group position={[0.3, 0, 0.1]}><Palm /></group>
+      <group position={[-0.32, 0, -0.08]} scale={0.8}><Palm /></group>
+    </group>
+  );
+}
+
+function Spire({ color = '#e0b43c' }: { color?: string }) {
+  return (
+    <group>
+      <mesh position={[0, 0.12, 0]} castShadow><boxGeometry args={[0.28, 0.24, 0.2]} /><M c="#f1d3a3" /></mesh>
+      <mesh position={[0, 0.34, 0]} castShadow><boxGeometry args={[0.1, 0.2, 0.1]} /><M c="#f1d3a3" /></mesh>
+      <mesh position={[0, 0.64, 0]} castShadow><cylinderGeometry args={[0.003, 0.05, 0.42, 6]} /><M c={color} /></mesh>
+    </group>
+  );
+}
+
+function Fortress() {
+  return (
+    <group>
+      {[0, 1, 2, 3, 4, 5].map((i) => {
+        const a = (i / 6) * Math.PI * 2;
+        return (
+          <group key={i}>
+            <mesh position={[Math.sin(a) * 0.25, 0.09, Math.cos(a) * 0.25]} rotation-y={a} castShadow><boxGeometry args={[0.26, 0.18, 0.05]} /><M c="#a39a88" /></mesh>
+            <mesh position={[Math.sin(a + 0.52) * 0.29, 0.12, Math.cos(a + 0.52) * 0.29]} castShadow><cylinderGeometry args={[0.04, 0.05, 0.24, 6]} /><M c="#968d7c" /></mesh>
+          </group>
+        );
+      })}
+      <mesh position={[0, 0.2, 0]} castShadow><boxGeometry args={[0.14, 0.4, 0.14]} /><M c="#a39a88" /></mesh>
+    </group>
+  );
+}
+
+function Tower({ color = '#c9b48a', roof = '#3f5f4f' }: { color?: string; roof?: string }) {
+  return (
+    <group>
+      <mesh position={[0, 0.12, 0]} castShadow><boxGeometry args={[0.36, 0.24, 0.22]} /><M c={color} /></mesh>
+      <mesh position={[0, 0.38, 0]} castShadow><boxGeometry args={[0.11, 0.3, 0.11]} /><M c={color} /></mesh>
+      <mesh position={[0, 0.6, 0]} castShadow><coneGeometry args={[0.09, 0.16, 4]} /><M c={roof} /></mesh>
+      <mesh position={[0, 0.42, 0.058]}><circleGeometry args={[0.035, 8]} /><meshBasicMaterial color="#fff6dc" /></mesh>
+    </group>
+  );
+}
+
+/** Un monument par territoire (quand il y a quelque chose d'emblématique à montrer). */
+const LANDMARKS: Record<string, { el: () => ReactNode; at?: [number, number]; s?: number }> = {
+  par: { el: () => <Eiffel />, at: [1.3, 47.7], s: 1.3 },
+  lon: { el: () => <BigBen />, at: [0.6, 52.0], s: 1.1 },
+  mos: { el: () => <Kremlin />, at: [39.5, 55.0], s: 1.3 },
+  ber: { el: () => <BrandenburgGate />, at: [12.0, 53.3], s: 1.2 },
+  rom: { el: () => <Colosseum />, at: [13.3, 41.7] },
+  con: { el: () => <HagiaSophia />, at: [28.0, 41.0], s: 1.2 },
+  vie: { el: () => <Riesenrad />, at: [15.2, 48.2], s: 1.1 },
+  hol: { el: () => <Windmill />, at: [5.0, 52.8], s: 1.2 },
+  ven: { el: () => <Campanile />, at: [12.3, 45.8] },
+  gre: { el: () => <Parthenon />, at: [22.7, 38.3], s: 1.2 },
+  cly: { el: () => <Crane /> },
+  edi: { el: () => <Castle wall="#8d8679" roof="#3d434b" /> },
+  lvp: { el: () => <Tower color="#d8ccb2" roof="#3f7a5f" /> },
+  yor: { el: () => <Cathedral twin stone="#d4c8ad" /> },
+  wal: { el: () => <Castle wall="#9a9384" roof="#4d555e" /> },
+  bre: { el: () => <Lighthouse />, s: 1.2 },
+  pic: { el: () => <Cathedral stone="#d8ccb2" /> },
+  bur: { el: () => <Vineyard /> },
+  gas: { el: () => <Castle wall="#e8dcc0" roof="#4d5a6e" s={0.9} /> },
+  mar: { el: () => <Cathedral stone="#e9dcc4" spireColor="#e0b43c" /> },
+  bel: { el: () => <Tower color="#c9a86a" roof="#3d3f45" /> },
+  ruh: { el: () => <Factory /> },
+  kie: { el: () => <Lighthouse /> },
+  mun: { el: () => <Cathedral twin stone="#b5654a" spireColor="#3f7a5f" /> },
+  sil: { el: () => <Castle wall="#b9a58a" roof="#7a3f2d" /> },
+  pru: { el: () => <Castle wall="#9e4a35" roof="#5d2b20" /> },
+  den: { el: () => <Castle wall="#d8ccb2" roof="#5f9e8c" /> },
+  swe: { el: () => <Castle wall="#e1c48a" roof="#3d434b" s={0.9} /> },
+  nwy: { el: () => <StaveChurch /> },
+  fin: { el: () => <OnionChurch wall="#f6f6f2" domes={['#3f7a5f']} /> },
+  stp: { el: () => <Spire /> },
+  lvn: { el: () => <Cathedral stone="#c9a582" spireColor="#3f7a5f" /> },
+  war: { el: () => <Castle wall="#c9705a" roof="#3f6a5a" /> },
+  ukr: { el: () => <OnionChurch domes={['#3f7a5f', '#d9a53a']} main="#d9a53a" /> },
+  sev: { el: () => <Lighthouse /> },
+  gal: { el: () => <Cathedral stone="#d8ccb2" spireColor="#3f7a5f" /> },
+  boh: { el: () => <Castle wall="#e6dccb" roof="#3f7a5f" /> },
+  bud: { el: () => <Parliament /> },
+  tyr: { el: () => <Chalet /> },
+  tri: { el: () => <Castle wall="#f4f0e6" roof="#9aa1a8" s={0.85} /> },
+  pie: { el: () => <Mole /> },
+  tus: { el: () => <LeaningTower /> },
+  apu: { el: () => <Trulli /> },
+  nap: { el: () => <Volcano />, at: [14.6, 40.6] },
+  ser: { el: () => <Fortress /> },
+  alb: { el: () => <Castle wall="#b5a58a" roof="#6e4a35" s={0.85} /> },
+  bul: { el: () => <OnionChurch wall="#e8d6b8" domes={['#5b6f8c']} /> },
+  rum: { el: () => <Castle wall="#e8dcc8" roof="#7a2e22" /> },
+  ank: { el: () => <Mosque /> },
+  smy: { el: () => <Ruins /> },
+  arm: { el: () => <Ararat />, at: [43.6, 39.8] },
+  syr: { el: () => <Arch /> },
+  spa: { el: () => <Windmill />, s: 1.1 },
+  por: { el: () => <BelemTower /> },
+  naf: { el: () => <Kasbah /> },
+  tun: { el: () => <Mosque wall="#f6f2ea" dome="#f6f2ea" /> },
+};
+
+const OFFSETS: [number, number][] = [[-0.8, -0.55], [-0.75, 0.45], [0.85, -0.6], [0.3, -0.95], [-1.1, 0], [0.1, 1.0], [1.2, 0.3], [-1.4, -0.9]];
+
+function landmarkSpot(prov: string, at?: [number, number]): [number, number] {
+  if (at) return geoXZ(at[0], at[1]);
+  const [cx, , cz] = posOf(prov);
+  for (const [dx, dz] of OFFSETS) {
+    const x = cx + dx, z = cz + dz;
+    if (provinceAt(x, z) !== prov) continue;
+    if (Object.values(PALACE_XZ).some(([px, pz]) => Math.hypot(px - x, pz - z) < 1.3)) continue;
+    return [x, z];
+  }
+  return [cx - 0.8, cz - 0.55];
+}
+
+export const LANDMARK_SPOTS: Record<string, [number, number]> = Object.fromEntries(
+  Object.entries(LANDMARKS).map(([p, l]) => [p, landmarkSpot(p, l.at)]),
+);
+
+// ---------- forêts (instanciées) ----------
+function rng(seed: number) {
+  return () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+}
+
+interface TreeSpot { x: number; z: number; s: number; r: number; kind: 'pine' | 'oak' | 'palm' }
+
+function treeSpots(): TreeSpot[] {
+  const rand = rng(1901);
+  const out: TreeSpot[] = [];
+  const blockers: [number, number, number][] = [];
+  for (const p of PROVINCES) {
+    const [x, , z] = posOf(p.id);
+    blockers.push([x, z, 0.75]);
+    if (p.sc) blockers.push([x + 0.45, z + 0.3, 0.35]);
+    blockers.push([x, z + 0.55, 0.45]);
+  }
+  for (const [x, z] of Object.values(PALACE_XZ)) blockers.push([x, z, 1.2]);
+  for (const [x, z] of Object.values(LANDMARK_SPOTS)) blockers.push([x, z, 0.5]);
+  for (let x = -22; x < 24; x += 0.3) {
+    for (let z = -22; z < 21; z += 0.3) {
+      const px = x + (rand() - 0.5) * 0.25, pz = z + (rand() - 0.5) * 0.25;
+      const lat = 50 - pz;
+      const dens = lat > 58 ? 0.5 : lat > 54 ? 0.36 : lat > 47 ? 0.24 : lat > 41 ? 0.16 : 0.08;
+      if (rand() > dens) continue;
+      const prov = provinceAt(px, pz);
+      if (!(prov && PROV[prov].type !== 'sea') && !isNeutralLand(px, pz)) continue;
+      if (prov === null && (lat < 33 || px > 22)) continue; // pas d'arbres dans le désert
+      if (blockers.some(([bx, bz, r]) => Math.hypot(bx - px, bz - pz) < r)) continue;
+      const kind = lat > 55 ? (rand() < 0.85 ? 'pine' : 'oak') : lat > 46 ? (rand() < 0.35 ? 'pine' : 'oak') : lat > 38 ? 'oak' : 'palm';
+      out.push({ x: px, z: pz, s: 0.75 + rand() * 0.6, r: rand() * Math.PI * 2, kind });
+    }
+  }
+  return out;
+}
+
+const LEAF: Record<Season, Record<TreeSpot['kind'], string>> = {
+  S: { pine: '#2e6b3f', oak: '#5d9b45', palm: '#4f8a3a' },
+  F: { pine: '#2f5b3a', oak: '#d08a32', palm: '#5f8a3a' },
+  W: { pine: '#dfe9ec', oak: '#c9cfd2', palm: '#4f7a3a' },
+};
+
+function Forest({ season }: { season: Season }) {
+  const spots = useMemo(() => treeSpots(), []);
+  const groups = useMemo(() => ({
+    pine: spots.filter((s) => s.kind === 'pine'),
+    oak: spots.filter((s) => s.kind === 'oak'),
+    palm: spots.filter((s) => s.kind === 'palm'),
+  }), [spots]);
+  return (
+    <group>
+      <Instanced spots={groups.pine} geo={useMemo(() => new THREE.ConeGeometry(0.1, 0.3, 5).translate(0, 0.22, 0), [])} color={LEAF[season].pine} />
+      <Instanced spots={groups.pine} geo={useMemo(() => new THREE.ConeGeometry(0.075, 0.2, 5).translate(0, 0.36, 0), [])} color={LEAF[season].pine} />
+      <Instanced spots={groups.oak} geo={useMemo(() => new THREE.IcosahedronGeometry(0.11, 0).translate(0, 0.2, 0), [])} color={LEAF[season].oak} />
+      <Instanced spots={groups.palm} geo={useMemo(() => new THREE.ConeGeometry(0.12, 0.08, 5).translate(0, 0.32, 0), [])} color={LEAF[season].palm} />
+      <Instanced spots={spots} geo={useMemo(() => new THREE.CylinderGeometry(0.015, 0.025, 0.2, 4).translate(0, 0.1, 0), [])} color="#5b4330" />
+    </group>
+  );
+}
+
+function Instanced({ spots, geo, color }: { spots: TreeSpot[]; geo: THREE.BufferGeometry; color: string }) {
+  const ref = useRef<THREE.InstancedMesh>(null);
+  useLayoutEffect(() => {
+    const m = new THREE.Matrix4();
+    spots.forEach((s, i) => {
+      const y = provinceAt(s.x, s.z) ? 0.32 : 0.256;
+      m.compose(new THREE.Vector3(s.x, y, s.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), s.r), new THREE.Vector3(s.s, s.s, s.s));
+      ref.current!.setMatrixAt(i, m);
+    });
+    ref.current!.instanceMatrix.needsUpdate = true;
+  }, [spots]);
+  return (
+    <instancedMesh ref={ref} args={[geo, undefined, spots.length]} castShadow receiveShadow>
+      <meshStandardMaterial color={color} flatShading />
+    </instancedMesh>
+  );
+}
+
+export function Decor({ season }: { season: Season }) {
+  const snow = season !== 'S';
+  return (
+    <group>
+      {Object.entries(LANDMARKS).map(([p, l]) => {
+        const [x, z] = LANDMARK_SPOTS[p];
+        return <group key={p} position={[x, LAND_H, z]} scale={l.s ?? 1}>{l.el()}</group>;
+      })}
+      {MOUNTAINS.map(([lo, la, s], i) => <At key={`m${i}`} lon={lo} lat={la} s={s} ry={i}><Mountain snow={snow} /></At>)}
+      <Forest season={season} />
+    </group>
+  );
+}
+
+// Montagnes (longitude, latitude, taille)
+const MOUNTAINS: [number, number, number][] = [
+  [8.0, 46.6, 1.1], [7.0, 46.2, 0.9], [9.3, 46.6, 1], [11.0, 47.0, 1], [12.6, 46.9, 0.8],
+  [0.5, 42.8, 0.8], [-1.0, 43.0, 0.7], [1.8, 42.6, 0.7],
+  [24.5, 47.2, 0.7], [23.0, 48.3, 0.6], [25.5, 45.7, 0.7],
+  [43.5, 43.0, 1], [41.5, 43.3, 0.9],
+  [12.0, 64.5, 0.8], [9.5, 62.2, 0.9], [15.5, 67.5, 0.8], [7.5, 60.5, 0.7],
+  [-4.8, 57.2, 0.6], [-4.0, 40.8, 0.5], [-5.5, 37.2, 0.5], [21.2, 42.8, 0.6], [20.2, 40.5, 0.5],
+  [-4.5, 31.5, 0.7], [-6.0, 31.0, 0.7], [33.0, 37.3, 0.6], [40.0, 39.5, 0.7],
+];

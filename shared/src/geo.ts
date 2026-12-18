@@ -1,6 +1,6 @@
 // Géométrie de la carte (coordonnées monde : x vers l'est, z vers le sud) et outils de position.
 import mapData from './data/map.json';
-import { PROV, PROVINCES, provOf, type Power } from './map';
+import { FLEET_ADJ, PROV, PROVINCES, provOf, type Power } from './map';
 import type { GameState } from './types';
 
 export type Ring = [number, number][];
@@ -35,22 +35,77 @@ function inRing(x: number, y: number, ring: Ring): boolean {
   return inside;
 }
 
+type BBox = [number, number, number, number];
+const ringBox = (r: Ring): BBox => {
+  let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+  for (const [x, y] of r) { a = Math.min(a, x); b = Math.min(b, y); c = Math.max(c, x); d = Math.max(d, y); }
+  return [a, b, c, d];
+};
+const INDEX: { id: string; box: BBox; poly: Ring[] }[] = PROVINCES.flatMap((p) => MAP.provinces[p.id].polys.map((poly) => ({ id: p.id, box: ringBox(poly[0]), poly })));
+const NEUTRAL_INDEX = MAP.neutral.map((poly) => ({ box: ringBox(poly[0]), poly }));
+const inBox = (b: BBox, x: number, y: number) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
+
 /** Territoire sous un point monde (x, z), ou null (terre neutre / hors carte). */
 export function provinceAt(x: number, z: number): string | null {
   const y = -z;
-  for (const p of PROVINCES) {
-    for (const poly of MAP.provinces[p.id].polys) {
-      if (inRing(x, y, poly[0]) && !poly.slice(1).some((h) => inRing(x, y, h))) return p.id;
-    }
+  for (const e of INDEX) {
+    if (inBox(e.box, x, y) && inRing(x, y, e.poly[0]) && !e.poly.slice(1).some((h) => inRing(x, y, h))) return e.id;
   }
   return null;
+}
+
+/** Le point est-il sur une terre neutre (Suisse, Irlande, Afrique…) ? */
+export function isNeutralLand(x: number, z: number): boolean {
+  const y = -z;
+  return NEUTRAL_INDEX.some((e) => inBox(e.box, x, y) && inRing(x, y, e.poly[0]));
+}
+
+/** Hauteur du sol, robuste aux petits interstices entre territoires. */
+export function surfaceAt(x: number, z: number): number {
+  const p = provinceAt(x, z);
+  if (p) return heightOf(p);
+  if (isNeutralLand(x, z)) return LAND_H * 0.8;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const q = provinceAt(x + Math.cos(a) * 0.25, z + Math.sin(a) * 0.25);
+    if (q && PROV[q].type !== 'sea') return LAND_H;
+  }
+  return SEA_H;
+}
+
+const fleetCache = new Map<string, [number, number, number]>();
+/** Position d'une flotte : en mer, au large de sa côte (pas au milieu des terres). */
+export function fleetPos(loc: string): [number, number, number] {
+  const prov = provOf(loc);
+  if (PROV[prov]?.type === 'sea') return posOf(loc);
+  const hit = fleetCache.get(loc);
+  if (hit) return hit;
+  const [sx, , sz] = posOf(loc);
+  const seas = new Set([...(FLEET_ADJ.get(loc) ?? [])].map(provOf).filter((p) => PROV[p]?.type === 'sea'));
+  let best: [number, number, number] = [sx, SEA_H, sz];
+  search: for (let r = 0.3; r < 5; r += 0.15) {
+    for (let i = 0; i < 32; i++) {
+      const a = (i / 32) * Math.PI * 2;
+      const x = sx + Math.cos(a) * r, z = sz + Math.sin(a) * r;
+      const q = provinceAt(x, z);
+      if (q && seas.has(q)) {
+        // s'éloigner un peu du rivage
+        const x2 = x + Math.cos(a) * 0.35, z2 = z + Math.sin(a) * 0.35;
+        best = provinceAt(x2, z2) && seas.has(provinceAt(x2, z2)!) ? [x2, SEA_H, z2] : [x, SEA_H, z];
+        break search;
+      }
+    }
+  }
+  fleetCache.set(loc, best);
+  return best;
 }
 
 /** Capitale de chaque puissance (emplacement du palais des congrès). */
 export const CAPITAL: Record<Power, string> = { AUS: 'vie', ENG: 'lon', FRA: 'par', GER: 'ber', ITA: 'rom', RUS: 'mos', TUR: 'con' };
 export const PALACE_XZ: Record<Power, [number, number]> = {
-  AUS: geoXZ(16.6, 47.0), ENG: geoXZ(-1.0, 51.3), FRA: geoXZ(2.9, 49.0), GER: geoXZ(14.0, 53.2),
-  ITA: geoXZ(12.2, 42.6), RUS: geoXZ(36.3, 56.4), TUR: geoXZ(26.4, 41.8),
+  // coordonnées monde, à ~1 case de la capitale pour ne pas chevaucher le pion ni le drapeau
+  AUS: [3.03, 3.13], ENG: [-7.25, -2.35], FRA: [-6.59, 2.6], GER: [1.52, -3.38],
+  ITA: [0.46, 6.9], RUS: [15.77, -6.26], TUR: [8.68, 8.74],
 };
 
 /** Puissance à qui « appartient » un territoire pour les espaces fermables :
@@ -67,7 +122,4 @@ export function zoneOf(state: GameState, power: Power): Set<string> {
 }
 
 /** Hauteur du sol sous un point monde. */
-export function groundAt(x: number, z: number): number {
-  const p = provinceAt(x, z);
-  return p ? heightOf(p) : LAND_H * 0.8;
-}
+export const groundAt = surfaceAt;

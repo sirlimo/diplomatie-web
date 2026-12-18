@@ -46,7 +46,9 @@ de brancher une base Postgres gratuite (Neon ou Supabase). `ALLOW_GUEST=0` coupe
 
 ## Diplomatie incarnée (étape 2)
 
-- **Deux modes** (touche Tab) : 🗺️ *Ordres* (vue d'ensemble, saisie des ordres) et 🎩 *Diplomate* (caméra rapprochée).
+- **Un zoom, deux usages** : dézoomé, on donne ses ordres ; en zoomant près de la carte, on traverse les nuages et on prend la main sur son diplomate (dézoomer ou Tab pour revenir).
+- **Pions animés** : tanks (chenilles, tourelle qui vise, tir et fumée), vapeurs à aubes posés en mer (fumée, sillage, roulis), drapeaux qui flottent et changent de mains en s'abaissant puis se relevant.
+- **Décor** : un monument par territoire terrestre, forêts denses selon la latitude, palais à colonnade et dôme. Les modèles sont procéduraux (pas de fichiers 3D externes) ; un modèle .glb libre peut être branché à la place.
 - **Ton diplomate** marche sur la carte 3D (ZQSD/flèches, Maj pour courir, ou clic pour y aller), en barque sur la mer.
   Tout le monde voit les autres diplomates bouger en temps réel.
 - **Chat vocal de proximité** en pair-à-pair (WebRTC, aucun compte externe) : on n'entend que les diplomates proches,

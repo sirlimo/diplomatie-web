@@ -240,3 +240,23 @@ label.check input { width: auto; }
 .toast.space { border-left-color: #e98b5a; }
 .prompt { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); width: 400px; background: var(--glass-strong); backdrop-filter: blur(16px); border: 1px solid var(--gold); border-radius: 18px; padding: 20px 22px; z-index: 10; box-shadow: var(--shadow); animation: pop .25s; }
 .prompt p { margin: 0; font-size: 1rem; line-height: 1.5; }
+
+/* ── Transition par les nuages entre la vue Ordres et la vue Diplomate ── */
+.clouds { position: fixed; inset: 0; z-index: 40; pointer-events: none; overflow: hidden;
+  animation: clouds-veil 1.25s ease-in-out forwards; }
+.clouds i { position: absolute; width: 90vmax; height: 60vmax; border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(246,244,238,.98), rgba(232,236,240,.9) 55%, rgba(220,228,236,0) 100%);
+  filter: blur(8px); }
+.clouds i:nth-child(1) { left: -60vmax; top: -20vmax; animation: cloud-r 1.25s ease-in-out forwards; }
+.clouds i:nth-child(2) { right: -60vmax; top: 10vmax; animation: cloud-l 1.25s ease-in-out forwards; }
+.clouds i:nth-child(3) { left: -55vmax; bottom: -25vmax; animation: cloud-r 1.25s .05s ease-in-out forwards; }
+.clouds i:nth-child(4) { right: -55vmax; bottom: -30vmax; animation: cloud-l 1.25s .05s ease-in-out forwards; }
+.clouds i:nth-child(5) { left: 10vw; top: -60vmax; animation: cloud-d 1.25s ease-in-out forwards; }
+.clouds i:nth-child(6) { left: 20vw; bottom: -60vmax; animation: cloud-u 1.25s ease-in-out forwards; }
+@keyframes clouds-veil { 0% { background: rgba(230,234,238,0); } 35%, 55% { background: rgba(230,234,238,.85); } 100% { background: rgba(230,234,238,0); } }
+@keyframes cloud-r { 0% { transform: translateX(0); opacity: 0; } 40%, 55% { transform: translateX(65vmax); opacity: 1; } 100% { transform: translateX(130vmax); opacity: 0; } }
+@keyframes cloud-l { 0% { transform: translateX(0); opacity: 0; } 40%, 55% { transform: translateX(-65vmax); opacity: 1; } 100% { transform: translateX(-130vmax); opacity: 0; } }
+@keyframes cloud-d { 0% { transform: translateY(0); opacity: 0; } 40%, 55% { transform: translateY(60vmax); opacity: 1; } 100% { transform: translateY(120vmax); opacity: 0; } }
+@keyframes cloud-u { 0% { transform: translateY(0); opacity: 0; } 40%, 55% { transform: translateY(-60vmax); opacity: 1; } 100% { transform: translateY(-120vmax); opacity: 0; } }
+.zoom-hint { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 5; font-size: 12.5px;
+  color: #e9e2cf; background: rgba(13,27,42,.72); padding: 6px 14px; border-radius: 999px; pointer-events: none; }
