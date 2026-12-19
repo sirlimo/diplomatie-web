@@ -10,7 +10,7 @@ import {
 import { ClosedZones, DiplomatAvatar, LocalDiplomatController, PalaceBuilding, Pigeons } from './Diplomats';
 import { PalaceRoom } from './PalaceRoom';
 import { local } from '../localDiplomat';
-import { PALACE_SIZE, fleetPos, surfaceAt } from '@diplo/shared';
+import { PALACE_SIZE, fleetPos, layoutOf, surfaceAt, textEm, type LabelSpot } from '@diplo/shared';
 import { LAND_H, MAP, SEA_H, heightOf, posOf, type Ring } from '../mapGeo';
 import { Decor } from './Decor';
 import { ArmyModel, ClothFlag, FleetModel, SteamshipModel, TankModel, idleAnim, type UnitAnim } from './UnitModels';
@@ -151,7 +151,7 @@ function Scene({ state, arrows, highlights, selected, onProvinceClick, onProvinc
       <Borders />
       <SupplyCenters state={shownState} />
       <Decor season={shownState.season} sparse={mode !== 'diplomat'} />
-      <Labels small={mode === 'diplomat'} />
+      {mode === 'diplomat' ? <Labels small /> : <MapLabels />}
       <UnitScale.Provider value={mode === 'diplomat' ? 1 : 1.6}>
       {anim
         ? <AnimatedUnits key={anim.key} record={anim.record} after={state} onDone={onAnimDone} onProvinceClick={onProvinceClick} />
@@ -276,9 +276,9 @@ function CenterFlag({ prov, owner }: { prov: string; owner?: Power }) {
       if (k >= 1) phase.current = null;
     }
   });
-  const [x, y, z] = posOf(prov);
+  const [x, z] = layoutOf(prov).flag;
   return (
-    <group position={[x + 0.45, y, z + 0.3]}>
+    <group position={[x, heightOf(prov), z]}>
       <mesh position={[0, 0.06, 0]} castShadow>
         <cylinderGeometry args={[0.16, 0.2, 0.12, 6]} />
         <meshStandardMaterial color="#d9cfb4" flatShading />
@@ -330,8 +330,8 @@ function Labels({ small }: { small?: boolean }) {
   const k = small ? 0.45 : 1;
   const items = useMemo(() => PROVINCES.map((p) => {
     const mat = makeLabel(p.name, p.type === 'sea');
-    const [x, y, z] = posOf(p.id);
-    return { id: p.id, mat, pos: [x, y + 0.08, z + 0.55] as [number, number, number], aspect: mat.userData.aspect as number, sea: p.type === 'sea' };
+    const { x, z } = layoutOf(p.id).label;
+    return { id: p.id, mat, pos: [x, heightOf(p.id) + 0.08, z] as [number, number, number], aspect: mat.userData.aspect as number, sea: p.type === 'sea' };
   }), []);
   return (
     <group>
@@ -342,11 +342,91 @@ function Labels({ small }: { small?: boolean }) {
   );
 }
 
+/** Texture d'un nom façon carte ancienne : capitales espacées à l'encre brune pour la terre,
+ *  italique bleu nuit pour les mers. Rendu à plat sur la carte. */
+const noRay = () => null;
+
+function makeMapLabel(spot: LabelSpot, sea: boolean): { tex: THREE.CanvasTexture; w: number; h: number } {
+  const PX = 64; // pixels par em
+  const c = document.createElement('canvas');
+  const ctx = c.getContext('2d')!;
+  const font = sea ? `italic 500 ${PX}px Georgia, 'Times New Roman', serif` : `700 ${PX}px Cinzel, Georgia, serif`;
+  const spacing = (sea ? 0.06 : 0.14) * PX;
+  ctx.font = font;
+  const lineW = (t: string) => [...t].reduce((w, ch) => w + ctx.measureText(ch).width + spacing, -spacing);
+  const pad = PX * 0.25;
+  const lh = PX * 1.05;
+  const w = Math.ceil(Math.max(...spot.lines.map(lineW)) + pad * 2);
+  const h = Math.ceil(lh * spot.lines.length + pad * 2);
+  c.width = w; c.height = h;
+  ctx.font = font;
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  spot.lines.forEach((line, i) => {
+    let x = (w - lineW(line)) / 2;
+    const y = pad + lh * (i + 0.5) + PX * 0.04;
+    for (const ch of line) {
+      ctx.lineWidth = PX * (sea ? 0.12 : 0.1);
+      ctx.strokeStyle = sea ? 'rgba(8,24,44,0.55)' : 'rgba(255,246,222,0.6)';
+      ctx.strokeText(ch, x, y);
+      ctx.fillStyle = sea ? '#d6e6f0' : '#24160a';
+      ctx.fillText(ch, x, y);
+      x += ctx.measureText(ch).width + spacing;
+    }
+  });
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return { tex, w: w / PX, h: h / PX };
+}
+
+/** Noms posés à plat sur la carte des ordres, inclinés selon la forme de chaque territoire. */
+function MapLabels() {
+  const [fontsReady, setReady] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    Promise.all([document.fonts.load('700 64px Cinzel'), document.fonts.load('italic 500 64px Georgia')])
+      .catch(() => null)
+      .finally(() => { if (alive) setReady(true); });
+    return () => { alive = false; };
+  }, []);
+  const items = useMemo(() => {
+    if (!fontsReady) return [];
+    return PROVINCES.map((p) => {
+      const sea = p.type === 'sea';
+      const spot = layoutOf(p.id).label;
+      const { tex, w, h } = makeMapLabel(spot, sea);
+      // la place réservée suppose une largeur estimée : on ajuste la police réelle à cette largeur
+      const est = Math.max(...spot.lines.map((l) => textEm(l, sea))) + 0.5;
+      const k = spot.size * Math.min(1, est / w);
+      return { id: p.id, tex, w: w * k, h: h * k, spot, y: heightOf(p.id) + 0.025 };
+    });
+  }, [fontsReady]);
+  useEffect(() => () => items.forEach((i) => i.tex.dispose()), [items]);
+  return (
+    <group>
+      {items.map((l) => (
+        <mesh key={l.id} position={[l.spot.x, l.y, l.spot.z]} rotation={[-Math.PI / 2, 0, l.spot.angle]} renderOrder={4} raycast={noRay}>
+          <planeGeometry args={[l.w, l.h]} />
+          <meshBasicMaterial map={l.tex} transparent depthWrite={false} polygonOffset polygonOffsetFactor={-2} toneMapped={false} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
 /** Taille des pions : plus gros dans la vue Ordres, pour bien les voir de haut. */
 const UnitScale = createContext(1);
 
 /** Position d'une unité : les flottes restent dans leur case, au bord de l'eau pour une côte. */
-export const unitPos = (type: 'A' | 'F', loc: string): [number, number, number] => (type === 'F' ? fleetPos(loc) : posOf(loc));
+export function unitPos(type: 'A' | 'F', loc: string): [number, number, number] {
+  if (type === 'F' && loc.includes('/')) return fleetPos(loc);
+  const prov = provOf(loc);
+  const [x, z] = layoutOf(prov).unit;
+  return [x, heightOf(prov), z];
+}
+/** Point d'ancrage d'un territoire pour les flèches (emplacement du pion). */
+const anchor = (loc: string): [number, number, number] => (loc.includes('/') ? fleetPos(loc) : unitPos('A', loc));
 
 function UnitMesh({ unit, dislodged, selected, anim }: { unit: Unit; dislodged?: boolean; selected?: boolean; anim?: React.MutableRefObject<UnitAnim> }) {
   const color = POWER_INFO[unit.power].color;
@@ -375,6 +455,7 @@ function restYaw(u: Unit): number {
   if (u.type === 'F') {
     const [x, , z] = unitPos('F', u.loc);
     const [cx, , cz] = posOf(u.loc);
+    if (Math.hypot(x - cx, z - cz) < 0.05) return Math.PI / 2;
     return Math.atan2(x - cx, z - cz) + Math.PI / 2;
   }
   return 0.35;
@@ -443,7 +524,7 @@ function AnimatedUnits({ record, onDone, onProvinceClick }: { record: PhaseRecor
         if (o.result === 'ok') list.push(mk(u, from, to, 'move', attack));
         else list.push(mk(u, from, to, o.dislodged ? 'dislodged' : 'bounce', to));
       } else if (o?.order.type === 'S') {
-        const target = new THREE.Vector3(...posOf(o.order.to ?? o.order.target));
+        const target = new THREE.Vector3(...anchor(o.order.to ?? o.order.target));
         const it = mk(u, from, from, o.dislodged ? 'dislodged' : 'stay', target);
         list.push(it);
       } else list.push(mk(u, from, from, o?.dislodged ? 'dislodged' : 'stay'));
@@ -543,8 +624,8 @@ function OrderArrow({ spec }: { spec: ArrowSpec }) {
   }
   if (order.type === 'S') {
     const a = new THREE.Vector3(...unitPos(ut, order.loc)).setY(LAND_H + lift);
-    const from = new THREE.Vector3(...posOf(order.target)).setY(LAND_H + lift);
-    const b = order.to ? from.clone().lerp(new THREE.Vector3(...posOf(order.to)).setY(LAND_H + lift), 0.6) : from;
+    const from = new THREE.Vector3(...anchor(order.target)).setY(LAND_H + lift);
+    const b = order.to ? from.clone().lerp(new THREE.Vector3(...anchor(order.to)).setY(LAND_H + lift), 0.6) : from;
     const mid = a.clone().lerp(b, 0.5).setY(LAND_H + lift + 0.5);
     return (
       <group>
@@ -557,9 +638,9 @@ function OrderArrow({ spec }: { spec: ArrowSpec }) {
     );
   }
   if (order.type === 'C') {
-    const a = new THREE.Vector3(...posOf(order.loc)).setY(SEA_H + 0.3);
-    const f = new THREE.Vector3(...posOf(order.from)).setY(LAND_H + 0.3);
-    const t = new THREE.Vector3(...posOf(order.to)).setY(LAND_H + 0.3);
+    const a = new THREE.Vector3(...anchor(order.loc)).setY(SEA_H + 0.3);
+    const f = new THREE.Vector3(...anchor(order.from)).setY(LAND_H + 0.3);
+    const t = new THREE.Vector3(...anchor(order.to)).setY(LAND_H + 0.3);
     return (
       <group>
         <Line points={[f, a, t]} color={failed ? '#ff5a4e' : color} lineWidth={1.6} dashed dashSize={0.06} gapSize={0.1} />
@@ -576,7 +657,7 @@ function OrderArrow({ spec }: { spec: ArrowSpec }) {
     );
   }
   if (order.type === 'B') {
-    const [x, y, z] = posOf(order.loc);
+    const [x, y, z] = order.unit === 'F' ? unitPos('F', order.loc) : anchor(order.loc);
     return (
       <group position={[x, y, z]}>
         <mesh position={[0, 0.4, 0]}>
@@ -588,7 +669,7 @@ function OrderArrow({ spec }: { spec: ArrowSpec }) {
     );
   }
   if (order.type === 'D') {
-    const [x, y, z] = posOf(order.loc);
+    const [x, y, z] = anchor(order.loc);
     return <Cross at={new THREE.Vector3(x, y + 0.6, z)} />;
   }
   return null;

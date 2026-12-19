@@ -2,7 +2,7 @@
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { PALACE_XZ, PROV, PROVINCES, geoXZ, isNeutralLand, posOf, provinceAt, type Season } from '@diplo/shared';
+import { CAPITAL, PALACE_XZ, POWERS, PROV, PROVINCES, geoXZ, isNeutralLand, layoutOf, provinceAt, type Season } from '@diplo/shared';
 import { Puffs } from './UnitModels';
 import { LAND_H } from '../mapGeo';
 
@@ -539,18 +539,10 @@ const LANDMARKS: Record<string, { el: () => ReactNode; at?: [number, number]; s?
   tun: { el: () => <Mosque wall="#f6f2ea" dome="#f6f2ea" /> },
 };
 
-const OFFSETS: [number, number][] = [[-0.8, -0.55], [-0.75, 0.45], [0.85, -0.6], [0.3, -0.95], [-1.1, 0], [0.1, 1.0], [1.2, 0.3], [-1.4, -0.9]];
-
+/** Emplacement d'un monument : celui de la mise en page du territoire (hors du nom et des pions). */
 function landmarkSpot(prov: string, at?: [number, number]): [number, number] {
   if (at) return geoXZ(at[0], at[1]);
-  const [cx, , cz] = posOf(prov);
-  for (const [dx, dz] of OFFSETS) {
-    const x = cx + dx, z = cz + dz;
-    if (provinceAt(x, z) !== prov) continue;
-    if (Object.values(PALACE_XZ).some(([px, pz]) => Math.hypot(px - x, pz - z) < 1.3)) continue;
-    return [x, z];
-  }
-  return [cx - 0.8, cz - 0.55];
+  return layoutOf(prov).landmark;
 }
 
 export const LANDMARK_SPOTS: Record<string, [number, number]> = Object.fromEntries(
@@ -569,10 +561,10 @@ function treeSpots(): TreeSpot[] {
   const out: TreeSpot[] = [];
   const blockers: [number, number, number][] = [];
   for (const p of PROVINCES) {
-    const [x, , z] = posOf(p.id);
-    blockers.push([x, z, 0.75]);
-    if (p.sc) blockers.push([x + 0.45, z + 0.3, 0.35]);
-    blockers.push([x, z + 0.55, 0.45]);
+    const l = layoutOf(p.id);
+    blockers.push([l.unit[0], l.unit[1], 0.75]);
+    if (p.sc) blockers.push([l.flag[0], l.flag[1], 0.35]);
+    blockers.push([l.label.x, l.label.z, 0.5]);
   }
   for (const [x, z] of Object.values(PALACE_XZ)) blockers.push([x, z, 1.2]);
   for (const [x, z] of Object.values(LANDMARK_SPOTS)) blockers.push([x, z, 0.5]);
@@ -644,7 +636,9 @@ export function Decor({ season, sparse }: { season: Season; sparse?: boolean }) 
     return (
       <group>
         {Object.entries(LANDMARKS).filter(([p]) => SPARSE_LANDMARKS.has(p)).map(([p, l]) => {
-          const [x, z] = LANDMARK_SPOTS[p];
+          // vue Ordres : pas de palais affiché, le monument de la capitale prend sa place
+          const pw = POWERS.find((w) => CAPITAL[w] === p);
+          const [x, z] = pw ? PALACE_XZ[pw] : LANDMARK_SPOTS[p];
           return <group key={p} position={[x, LAND_H, z]} scale={(l.s ?? 1) * 0.8}>{l.el()}</group>;
         })}
       </group>

@@ -6,3 +6,4 @@ export * from './bot';
 export * from './journal';
 export * from './geo';
 export * from './social';
+export * from './layout';
