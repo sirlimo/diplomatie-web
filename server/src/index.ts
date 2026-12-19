@@ -18,8 +18,14 @@ app.get('/health', (_req, res) => res.json({ ok: true }));
 // En production, le serveur sert aussi le client compilé
 const clientDist = path.resolve(import.meta.dirname, '../../client/dist');
 if (fs.existsSync(clientDist)) {
-  app.use(express.static(clientDist));
-  app.get(/^\/(?!auth|socket\.io).*/, (_req, res) => res.sendFile(path.join(clientDist, 'index.html')));
+  // index.html jamais mis en cache (sinon le navigateur garde l'ancienne version après un déploiement) ;
+  // les fichiers d'assets ont un nom haché, ils peuvent être gardés longtemps
+  const noCache = (res: express.Response) => res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  app.use(express.static(clientDist, {
+    index: false,
+    setHeaders: (res, file) => { if (file.endsWith('.html')) noCache(res); else if (file.includes(`${path.sep}assets${path.sep}`)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable'); },
+  }));
+  app.get(/^\/(?!auth|socket\.io).*/, (_req, res) => { noCache(res); res.sendFile(path.join(clientDist, 'index.html')); });
 }
 
 const server = http.createServer(app);

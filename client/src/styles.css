@@ -294,3 +294,5 @@ label.check input { width: auto; }
 .vw-settings select { background: #1a2433; color: #eef2f6; border: 1px solid #34465e; border-radius: 8px; padding: 5px; font-size: 12.5px; }
 .vw-settings em { color: #aab6c3; }
 .vw-note { margin: 0; color: #e8c46e; }
+
+.build-tag { position: fixed; right: 6px; bottom: 4px; z-index: 50; font: 10px Inter, sans-serif; color: rgba(255,255,255,.35); pointer-events: none; }

@@ -3,6 +3,8 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
+  // version affichée en bas de l'écran (commit fourni par Render, sinon « dev »)
+  define: { __BUILD__: JSON.stringify((process.env.RENDER_GIT_COMMIT ?? 'dev').slice(0, 7)) },
   server: {
     port: 5173,
     proxy: {
