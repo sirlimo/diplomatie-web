@@ -19,7 +19,7 @@ const LAND = {
   edi: [[-2.9, 56.4], [-2.6, 57.4], [-2.3, 55.6], [-3.4, 58.4]],
   lvp: [[-2.8, 53.8], [-3.0, 54.7], [-5.0, 55.0]],
   yor: [[-1.3, 54.0], [-0.6, 53.4]],
-  wal: [[-3.7, 52.3], [-4.5, 51.8], [-4.8, 50.5]],
+  wal: [[-3.7, 52.3], [-4.5, 51.8], [-2.5, 53.0]],
   lon: [[-0.3, 51.6], [0.9, 52.4], [-1.5, 51.1]],
   bre: [[-3.2, 48.2], [-1.2, 48.0]],
   pic: [[2.0, 50.0], [1.0, 49.6]],
@@ -42,24 +42,24 @@ const LAND = {
   stp: [[31.0, 60.8], [35.0, 64.5], [41.0, 66.0], [46.0, 63.5], [34.0, 68.0]],
   mos: [[37.6, 55.6], [45.0, 57.5], [44.5, 52.5], [33.0, 54.5], [28.5, 53.9], [25.0, 52.8]],
   lvn: [[25.0, 57.0], [27.5, 55.2], [23.0, 56.5], [24.5, 54.6], [23.6, 54.2]],
-  war: [[20.8, 52.1]],
+  war: [[20.8, 52.1], [23.8, 52.6]],
   ukr: [[29.5, 49.8], [34.5, 49.5], [26.0, 50.5], [24.6, 51.2]],
-  sev: [[34.3, 45.2], [36.5, 47.3], [42.0, 47.0], [45.5, 44.8], [40.0, 45.5]],
-  gal: [[23.6, 49.4], [25.5, 48.5], [19.9, 50.0]],
+  sev: [[34.3, 45.2], [36.5, 47.3], [42.0, 47.0], [45.5, 44.8], [40.0, 45.5], [30.4, 45.9]],
+  gal: [[23.6, 49.4], [25.5, 48.5], [19.9, 50.0], [19.0, 49.8]],
   boh: [[14.5, 49.8], [16.5, 49.4], [17.6, 49.6]],
   vie: [[16.0, 47.7], [14.2, 47.3], [17.8, 48.4]],
   bud: [[19.8, 47.1], [22.5, 46.7], [21.5, 48.3]],
   tyr: [[11.5, 46.8], [13.2, 47.6]],
   tri: [[14.3, 45.5], [17.2, 44.2], [16.0, 43.4]],
-  ven: [[11.8, 45.4], [10.4, 45.3], [13.3, 43.5], [12.3, 44.3], [13.7, 43.0]],
-  pie: [[7.7, 44.9], [9.0, 45.6], [8.6, 44.35]],
-  tus: [[11.0, 43.4]],
-  rom: [[12.8, 42.0], [12.3, 42.4]],
-  apu: [[16.2, 41.0], [15.2, 41.7], [15.0, 41.9]],
-  nap: [[16.2, 39.3], [14.2, 37.5], [16.2, 38.6], [14.6, 40.9]],
-  ser: [[20.6, 43.8]],
+  ven: [[11.8, 45.4], [10.4, 45.3], [13.3, 43.5], [12.3, 44.3], [13.7, 43.0], [13.9, 42.7]],
+  pie: [[7.7, 44.9], [9.0, 45.6], [8.6, 44.35], [9.2, 44.6]],
+  tus: [[11.0, 43.4], [9.85, 44.3]],
+  rom: [[12.8, 42.0], [12.3, 42.4], [13.4, 41.9]],
+  apu: [[16.2, 41.0], [15.2, 41.7], [15.0, 41.9], [15.0, 41.7], [14.5, 42.1]],
+  nap: [[16.2, 39.3], [14.2, 37.5], [16.2, 38.6], [14.6, 40.9], [14.0, 41.3]],
+  ser: [[20.6, 43.8], [21.5, 42.1]],
   alb: [[19.9, 41.2]],
-  gre: [[21.9, 39.2], [22.3, 37.5], [23.5, 40.6]],
+  gre: [[21.9, 39.2], [22.3, 37.5], [23.5, 40.6], [22.0, 41.2]],
   bul: [[25.2, 42.6], [25.5, 41.15]],
   rum: [[25.2, 45.4], [27.8, 45.2], [23.5, 46.5]],
   con: [[27.2, 41.4], [29.5, 40.3]],
@@ -92,8 +92,8 @@ const SEA = {
   bot: [[20.5, 62.0], [23.0, 64.5], [26.0, 59.8], [20.5, 59.8]],
   eng: [[-2.5, 50.0], [-5.0, 49.5], [1.0, 50.7]],
   iri: [[-6.5, 51.5], [-5.0, 53.8], [-9.0, 51.0]],
-  mao: [[-13.0, 43.0], [-13.0, 37.0], [-16.0, 40.0], [-11.0, 33.0], [-4.5, 45.5]],
-  wes: [[3.0, 38.5], [-1.5, 36.6], [6.5, 38.5]],
+  mao: [[-13.0, 43.0], [-13.0, 37.0], [-16.0, 40.0], [-11.0, 33.0], [-4.5, 45.5], [-6.0, 35.9]],
+  wes: [[3.0, 38.5], [-1.5, 36.6], [6.5, 38.5], [-4.5, 36.2]],
   lyo: [[5.0, 42.0], [7.5, 43.4], [3.6, 42.0]],
   tys: [[11.5, 39.5], [13.5, 41.0]],
   ion: [[18.5, 37.0], [20.0, 34.5], [15.0, 35.0], [18.5, 39.5], [24.0, 33.5]],
@@ -108,6 +108,13 @@ const COASTS = {
   'stp/nc': [35.5, 68.4], 'stp/sc': [29.4, 60.2],
   'bul/ec': [27.5, 42.9], 'bul/sc': [24.5, 41.3],
 };
+
+// Graines supplémentaires (réglage automatique des longueurs de frontières) : tools/map-extra-seeds.json
+const EXTRA_PATH = new URL('./map-extra-seeds.json', import.meta.url);
+if (fs.existsSync(EXTRA_PATH)) {
+  const extra = JSON.parse(fs.readFileSync(EXTRA_PATH, 'utf8'));
+  for (const [id, pts] of Object.entries(extra)) (LAND[id] ?? SEA[id]).push(...pts);
+}
 
 // --- 1. Masque terre/mer ---
 const land = new Uint8Array(W * H);
@@ -141,7 +148,7 @@ for (const f of geo.features) {
 
 
 // Détroit de l'Øresund : sur le plateau, le Danemark touche la Suède ; on y pose un pont de terre d'une case.
-for (const [lon, lat] of [[12.7, 55.7], [12.7, 55.9], [12.7, 56.1]]) land[Math.floor(cy(lat)) * W + Math.floor(cx(lon))] = 1;
+for (let lat = 55.5; lat <= 56.2; lat += 0.2) for (let lon = 12.4; lon <= 13.0; lon += 0.2) land[Math.floor(cy(lat)) * W + Math.floor(cx(lon))] = 1;
 
 // --- 2. Attribution par propagation contrainte (Dijkstra sur la grille, 8 voisins) ---
 // Terre et mer poussent ensemble ; une case ne peut être prise par un territoire que si cela ne le fait pas
@@ -162,9 +169,11 @@ for (const [a, set] of [...ARMY_ADJ, ...FLEET_ADJ]) for (const b of set) {
   if (pa !== undefined && pb !== undefined) allowed.add(pairKey(pa, pb));
 }
 const mayTouch = (a, b) => a === b || a === NEUTRAL || b === NEUTRAL || a < 0 || b < 0 || allowed.has(pairKey(a, b));
+// 8 voisins : même un contact par un coin est interdit entre territoires non adjacents
+const N8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 function conflicts(i, o) {
   const x = i % W, y = (i / W) | 0;
-  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+  for (const [dx, dy] of N8) {
     const xx = x + dx, yy = y + dy;
     if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
     if (!mayTouch(o, owner[yy * W + xx])) return true;
@@ -238,7 +247,7 @@ for (let pass = 0; pass < 4; pass++) {
     const votes = new Map();
     for (const c of comp) {
       const x = c % W, y = (c / W) | 0;
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      for (const [dx, dy] of N8) {
         const xx = x + dx, yy = y + dy;
         if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
         const n = lab[yy * W + xx];

@@ -117,7 +117,7 @@ export function fleetPos(loc: string): [number, number, number] {
 export const CAPITAL: Record<Power, string> = { AUS: 'vie', ENG: 'lon', FRA: 'par', GER: 'ber', ITA: 'rom', RUS: 'mos', TUR: 'con' };
 export const PALACE_XZ: Record<Power, [number, number]> = {
   // coordonnées monde, dans la case de la capitale, à ~1 case du pion pour ne pas le chevaucher
-  AUS: [3.12, 2.95], ENG: [-8.76, -1.55], FRA: [-6.95, 2.25], GER: [1.62, -2.8],
+  AUS: [3.12, 2.95], ENG: [-8.71, -1.25], FRA: [-6.95, 2.25], GER: [1.62, -2.8],
   ITA: [0.11, 7.25], RUS: [16.86, -4.85], TUR: [9.77, 9.45],
 };
 
