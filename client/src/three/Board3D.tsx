@@ -3,7 +3,7 @@ import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { Html, OrbitControls, QuadraticBezierLine, Line } from '@react-three/drei';
 import * as THREE from 'three';
 import {
-  HOME_CENTERS, PROV, PROVINCES, POWER_INFO, provOf,
+  ARMY_ADJ, FLEET_ADJ, HOME_CENTERS, PROV, PROVINCES, POWER_INFO, provOf,
   POWERS, type Avatar, type GameState, type Order, type OrderResult, type PalaceConfig, type PalaceItem, type PhaseRecord, type Pigeon,
   type Power, type Season, type Unit,
 } from '@diplo/shared';
@@ -87,7 +87,7 @@ export function Board3D(props: BoardProps) {
         // vue Ordres : orientation verrouillée (nord en haut), on ne fait que glisser et zoomer
         enableRotate={!locked} screenSpacePanning={false}
         mouseButtons={locked ? { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN } : { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }}
-        minDistance={diplo ? 1.5 : 8} maxDistance={inPalace ? 14 : 60} enableDamping
+        minDistance={diplo ? 0.8 : 8} maxDistance={inPalace ? 14 : 60} enableDamping
         zoomToCursor={locked} autoRotate={!!props.cinematic} autoRotateSpeed={0.6} />
       <CameraModes mode={props.mode ?? 'orders'} cinematic={!!props.cinematic} />
       <Inside {...props} />
@@ -165,11 +165,11 @@ function Scene({ state, arrows, highlights, selected, focus, unitMenu, pending, 
       <SupplyCenters state={shownState} markers={mode !== 'diplomat'} />
       <Decor season={shownState.season} sparse={mode !== 'diplomat'} />
       {mode === 'diplomat' ? <Labels small /> : <MapLabels />}
-      <UnitScale.Provider value={mode === 'diplomat' ? 0.6 : 1.15}>
+      <UnitScale.Provider value={mode === 'diplomat' ? 0.42 : 1.15}>
       {anim
         ? <AnimatedUnits key={anim.key} record={anim.record} after={state} onDone={onAnimDone} onProvinceClick={onProvinceClick}
             sequence={!cinematic} onScene={(i, sc) => { setSeq({ key: anim.key, i, scenes: sc }); onAnimScene?.(sc[i] ? { i, n: sc.length, scene: sc[i] } : null); }} />
-        : <Units units={state.units} dislodged={state.dislodged.map((d) => d.unit)} selected={selected} pending={pendingSet} onProvinceClick={onProvinceClick} />}
+        : <Units state={state} units={state.units} dislodged={state.dislodged.map((d) => d.unit)} selected={selected} pending={pendingSet} onProvinceClick={onProvinceClick} />}
       </UnitScale.Provider>
       {(anim
         ? (seq && seq.key === anim.key && !cinematic ? seq.scenes[seq.i]?.orders ?? [] : cinematic ? anim.record.orders : [])
@@ -310,7 +310,7 @@ function CenterFlag({ prov, owner }: { prov: string; owner?: Power }) {
   });
   const [x, z] = layoutOf(prov).flag;
   return (
-    <group position={[x, heightOf(prov), z]} scale={0.6}>
+    <group position={[x, heightOf(prov), z]} scale={0.42}>
       <mesh position={[0, 0.06, 0]} castShadow>
         <cylinderGeometry args={[0.16, 0.2, 0.12, 6]} />
         <meshStandardMaterial color="#d9cfb4" flatShading />
@@ -397,7 +397,7 @@ function makeLabel(text: string, sea: boolean): THREE.SpriteMaterial {
 }
 
 function Labels({ small }: { small?: boolean }) {
-  const k = small ? 0.45 : 1;
+  const k = small ? 0.28 : 1;
   const items = useMemo(() => PROVINCES.map((p) => {
     const mat = makeLabel(p.name, p.type === 'sea');
     const { x, z } = layoutOf(p.id).label;
@@ -564,7 +564,23 @@ function UnitMesh({ unit, dislodged, selected, anim }: { unit: Unit; dislodged?:
 }
 
 /** Orientation de repos : les chars regardent vers le sud, les navires suivent la côte. */
-function restYaw(u: Unit): number {
+/** Orientation de repos : face à l'ennemi le plus proche parmi les cases que l'unité peut atteindre
+ *  (unité ennemie d'abord, sinon territoire tenu par une autre puissance), sinon pose par défaut. */
+const zoneOwnerOf = (state: GameState, prov: string): Power | undefined => {
+  const home = (Object.keys(HOME_CENTERS) as Power[]).find((p) => HOME_CENTERS[p].includes(prov));
+  return home && state.centers[prov] === undefined ? home : undefined;
+};
+function restYaw(u: Unit, state?: GameState): number {
+  if (state) {
+    const [x, , z] = unitPos(u.type, u.loc);
+    const reach = [...(u.type === 'A' ? ARMY_ADJ.get(provOf(u.loc)) ?? [] : [...(FLEET_ADJ.get(u.loc) ?? [])].map(provOf))];
+    const enemyUnits = reach.map((p) => state.units.find((v) => provOf(v.loc) === p && v.power !== u.power)).filter(Boolean) as Unit[];
+    const yawTo = (tx: number, tz: number) => Math.atan2(tx - x, tz - z);
+    const nearest = (pts: [number, number][]) => pts.sort((a, b) => Math.hypot(a[0] - x, a[1] - z) - Math.hypot(b[0] - x, b[1] - z))[0];
+    if (enemyUnits.length) { const t = nearest(enemyUnits.map((v) => { const q = unitPos(v.type, v.loc); return [q[0], q[2]]; })); return yawTo(t[0], t[1]); }
+    const hostile = reach.filter((p) => { const o = state.centers[p] ?? zoneOwnerOf(state, p); return o && o !== u.power; });
+    if (hostile.length) { const t = nearest(hostile.map((p) => { const q = anchor(p); return [q[0], q[2]]; })); return yawTo(t[0], t[1]); }
+  }
   if (u.type === 'F') {
     const [x, , z] = unitPos('F', u.loc);
     const [cx, , cz] = posOf(u.loc);
@@ -603,12 +619,12 @@ function PendingHalo() {
   );
 }
 
-function Units({ units, dislodged, selected, pending, onProvinceClick }: { units: Unit[]; dislodged: Unit[]; selected?: string; pending?: Set<string>; onProvinceClick?: (p: string) => void }) {
+function Units({ state, units, dislodged, selected, pending, onProvinceClick }: { state: GameState; units: Unit[]; dislodged: Unit[]; selected?: string; pending?: Set<string>; onProvinceClick?: (p: string) => void }) {
   return (
     <group>
       {units.map((u) => (
         <group key={`${u.power}-${u.loc}`} position={unitPos(u.type, u.loc)} onClick={(e) => { e.stopPropagation(); onProvinceClick?.(provOf(u.loc)); }}>
-          <group rotation-y={restYaw(u)}><UnitMesh unit={u} selected={selected === u.loc} /></group>
+          <group rotation-y={restYaw(u, state)}><UnitMesh unit={u} selected={selected === u.loc} /></group>
           {pending?.has(u.loc) && selected !== u.loc && <PendingHalo />}
         </group>
       ))}
@@ -675,7 +691,7 @@ function AnimatedUnits({ record, onDone, onProvinceClick, sequence, onScene }: {
     const occupied = new Set(st.units.map((u) => provOf(u.loc)));
     const mk = (unit: Unit, from: THREE.Vector3, to: THREE.Vector3, kind: AnimKind, fire?: THREE.Vector3): AnimItem => ({
       unit, from, to, kind, fire,
-      heading: from.distanceTo(to) > 0.01 ? Math.atan2(to.x - from.x, to.z - from.z) : restYaw(unit),
+      heading: from.distanceTo(to) > 0.01 ? Math.atan2(to.x - from.x, to.z - from.z) : restYaw(unit, st),
       anim: { current: idleAnim() },
       scene: -1,
     });
@@ -765,7 +781,7 @@ function AnimatedUnits({ record, onDone, onProvinceClick, sequence, onScene }: {
         a.moving = m > 0 && m < 1 ? 1 : 0;
       } else {
         g.position.copy(it.from);
-        if (it.kind === 'stay' || it.kind === 'dislodged') g.rotation.y = it.fire ? it.heading : restYaw(it.unit);
+        if (it.kind === 'stay' || it.kind === 'dislodged') g.rotation.y = it.fire ? it.heading : restYaw(it.unit, record.state);
       }
       if (it.kind === 'dislodged' && t > 0.68) {
         const d = (t - 0.68) / 0.32;

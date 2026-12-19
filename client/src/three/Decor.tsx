@@ -2,7 +2,7 @@
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { CAPITAL, PALACE_XZ, POWERS, PROV, PROVINCES, geoXZ, isNeutralLand, layoutOf, provinceAt, type Season } from '@diplo/shared';
+import { ARMY_ADJ, CAPITAL, PALACE_XZ, POWERS, PROV, PROVINCES, geoXZ, isNeutralLand, layoutOf, provinceAt, surfaceAt, type Season } from '@diplo/shared';
 import { Puffs } from './UnitModels';
 import { LAND_H } from '../mapGeo';
 
@@ -615,27 +615,91 @@ function rng(seed: number) {
 
 interface TreeSpot { x: number; z: number; s: number; r: number; kind: 'pine' | 'oak' | 'palm' }
 
+// ---------- routes entre les villes (vue Diplomate) ----------
+const ROAD_CELL = 0.15;
+/** Ville d'un territoire : son centre de ravitaillement, sinon l'emplacement du pion. */
+const cityOf = (id: string): [number, number] => { const l = layoutOf(id); return PROV[id].sc ? l.flag : l.unit; };
+function roadLines(): [number, number][][] {
+  const out: [number, number][][] = [];
+  const onLand = (x: number, z: number) => { const p = provinceAt(x, z); return p ? PROV[p].type !== 'sea' : isNeutralLand(x, z); };
+  for (const p of PROVINCES) {
+    if (p.type === 'sea') continue;
+    for (const q of ARMY_ADJ.get(p.id) ?? []) {
+      if (q <= p.id || PROV[q].type === 'sea') continue;
+      const [ax, az] = cityOf(p.id), [bx, bz] = cityOf(q);
+      const len = Math.hypot(bx - ax, bz - az);
+      if (len > 6) continue;
+      // légère courbe, toujours la même pour une paire donnée
+      let h = 0; for (const c of p.id + q) h = (h * 31 + c.charCodeAt(0)) % 997;
+      const bend = ((h / 997) - 0.5) * 0.35 * len;
+      const mx = (ax + bx) / 2 - ((bz - az) / len) * bend, mz = (az + bz) / 2 + ((bx - ax) / len) * bend;
+      const n = Math.max(8, Math.ceil(len / 0.12));
+      const pts: [number, number][] = [];
+      let ok = true;
+      for (let i = 0; i <= n; i++) {
+        const t = i / n, u = 1 - t;
+        const x = u * u * ax + 2 * u * t * mx + t * t * bx, z = u * u * az + 2 * u * t * mz + t * t * bz;
+        if (!onLand(x, z)) { ok = false; break; }
+        pts.push([x, z]);
+      }
+      if (ok) out.push(pts);
+    }
+  }
+  return out;
+}
+const ROADS = roadLines();
+const ROAD_GRID = new Set(ROADS.flatMap((l) => l.map(([x, z]) => `${Math.round(x / ROAD_CELL)},${Math.round(z / ROAD_CELL)}`)));
+
+function Roads() {
+  const geo = useMemo(() => {
+    const pos: number[] = [], idx: number[] = [];
+    const W = 0.035;
+    for (const line of ROADS) {
+      const base = pos.length / 3;
+      line.forEach(([x, z], i) => {
+        const [x0, z0] = line[Math.max(0, i - 1)], [x1, z1] = line[Math.min(line.length - 1, i + 1)];
+        const dx = x1 - x0, dz = z1 - z0, l = Math.hypot(dx, dz) || 1;
+        const nx = -dz / l * W, nz = dx / l * W;
+        const y = surfaceAt(x, z) + 0.006;
+        pos.push(x + nx, y, z + nz, x - nx, y, z - nz);
+        if (i) { const k = base + i * 2; idx.push(k - 2, k - 1, k, k - 1, k + 1, k); }
+      });
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
+  }, []);
+  return (
+    <mesh geometry={geo} receiveShadow raycast={() => null}>
+      <meshStandardMaterial color="#b39a6b" roughness={1} polygonOffset polygonOffsetFactor={-1} side={THREE.DoubleSide} />
+    </mesh>
+  );
+}
+
 function treeSpots(): TreeSpot[] {
   const rand = rng(1901);
   const out: TreeSpot[] = [];
   const blockers: [number, number, number][] = [];
   for (const p of PROVINCES) {
     const l = layoutOf(p.id);
-    blockers.push([l.unit[0], l.unit[1], 0.75]);
-    if (p.sc) blockers.push([l.flag[0], l.flag[1], 0.35]);
-    blockers.push([l.label.x, l.label.z, 0.5]);
+    blockers.push([l.unit[0], l.unit[1], 0.42]);
+    if (p.sc) blockers.push([l.flag[0], l.flag[1], 0.25]);
+    blockers.push([l.label.x, l.label.z, 0.3]);
   }
   for (const [x, z] of Object.values(PALACE_XZ)) blockers.push([x, z, 1.2]);
   for (const [x, z] of Object.values(LANDMARK_SPOTS)) blockers.push([x, z, 0.5]);
-  for (let x = -22; x < 24; x += 0.3) {
-    for (let z = -22; z < 21; z += 0.3) {
-      const px = x + (rand() - 0.5) * 0.25, pz = z + (rand() - 0.5) * 0.25;
+  for (let x = -22; x < 24; x += 0.2) {
+    for (let z = -22; z < 21; z += 0.2) {
+      const px = x + (rand() - 0.5) * 0.18, pz = z + (rand() - 0.5) * 0.18;
       const lat = 50 - pz;
-      const dens = lat > 58 ? 0.5 : lat > 54 ? 0.36 : lat > 47 ? 0.24 : lat > 41 ? 0.16 : 0.08;
+      const dens = lat > 58 ? 0.62 : lat > 54 ? 0.48 : lat > 47 ? 0.34 : lat > 41 ? 0.24 : 0.1;
       if (rand() > dens) continue;
       const prov = provinceAt(px, pz);
       if (!(prov && PROV[prov].type !== 'sea') && !isNeutralLand(px, pz)) continue;
       if (prov === null && (lat < 33 || px > 22)) continue; // pas d'arbres dans le désert
+      if (ROAD_GRID.has(`${Math.round(px / ROAD_CELL)},${Math.round(pz / ROAD_CELL)}`)) continue; // pas d'arbre sur la route
       if (blockers.some(([bx, bz, r]) => Math.hypot(bx - px, bz - pz) < r)) continue;
       const kind = lat > 55 ? (rand() < 0.85 ? 'pine' : 'oak') : lat > 46 ? (rand() < 0.35 ? 'pine' : 'oak') : lat > 38 ? 'oak' : 'palm';
       out.push({ x: px, z: pz, s: 0.75 + rand() * 0.6, r: rand() * Math.PI * 2, kind });
@@ -674,7 +738,7 @@ function Instanced({ spots, geo, color }: { spots: TreeSpot[]; geo: THREE.Buffer
     const m = new THREE.Matrix4();
     spots.forEach((s, i) => {
       const y = provinceAt(s.x, s.z) ? 0.32 : 0.256;
-      m.compose(new THREE.Vector3(s.x, y, s.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), s.r), new THREE.Vector3(s.s * 0.6, s.s * 0.5, s.s * 0.6));
+      m.compose(new THREE.Vector3(s.x, y, s.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), s.r), new THREE.Vector3(s.s * 0.45, s.s * 0.4, s.s * 0.45));
       ref.current!.setMatrixAt(i, m);
     });
     ref.current!.instanceMatrix.needsUpdate = true;
@@ -708,10 +772,11 @@ export function Decor({ season, sparse }: { season: Season; sparse?: boolean }) 
       {Object.entries(LANDMARKS).map(([p, l]) => {
         const [x, z] = LANDMARK_SPOTS[p];
         // vue Diplomate : décor plus petit et plus plat, pour que les diplomates ressortent
-        const k = (l.s ?? 1) * 0.6;
+        const k = (l.s ?? 1) * 0.42;
         return <group key={p} position={[x, LAND_H, z]} scale={[k, k * 0.8, k]}>{l.el()}</group>;
       })}
-      {MOUNTAINS.map(([lo, la, s], i) => <At key={`m${i}`} lon={lo} lat={la} s={s * 0.75} ry={i}><group scale={[1, 0.6, 1]}><Mountain snow={snow} /></group></At>)}
+      {MOUNTAINS.map(([lo, la, s], i) => <At key={`m${i}`} lon={lo} lat={la} s={s * 0.6} ry={i}><group scale={[1, 0.5, 1]}><Mountain snow={snow} /></group></At>)}
+      <Roads />
       <Forest season={season} />
     </group>
   );
