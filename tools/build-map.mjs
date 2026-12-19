@@ -51,12 +51,12 @@ const LAND = {
   bud: [[19.8, 47.1], [22.5, 46.7], [21.5, 48.3]],
   tyr: [[11.5, 46.8], [13.2, 47.6]],
   tri: [[14.3, 45.5], [17.2, 44.2], [16.0, 43.4]],
-  ven: [[10.2, 45.5], [11.8, 45.5], [12.4, 44.6], [13.2, 43.7], [9.3, 45.4], [11.0, 44.9], [13.9, 42.9], [14.1, 42.55]],
-  pie: [[7.4, 45.0], [7.8, 44.4], [8.4, 45.4], [9.6, 46.3], [8.7, 44.4], [9.45, 44.6]],
+  ven: [[10.6, 45.4], [11.8, 45.5], [12.4, 44.6], [13.2, 43.7], [11.0, 44.9], [13.9, 42.9], [14.1, 42.55]],
+  pie: [[7.4, 45.0], [7.8, 44.4], [8.4, 45.4], [9.0, 45.9], [9.6, 46.3], [10.2, 46.4], [9.2, 45.3], [8.7, 44.4], [9.45, 44.6]],
   tus: [[10.8, 43.5], [11.3, 43.0], [10.2, 44.1], [10.5, 43.2], [9.9, 44.2]],
-  rom: [[12.5, 42.0], [13.3, 42.3], [12.0, 42.6], [13.3, 41.6]],
+  rom: [[12.5, 42.0], [13.3, 42.3], [12.0, 42.6], [13.3, 41.6], [13.9, 41.4]],
   apu: [[15.6, 41.5], [16.8, 40.8], [17.8, 40.4], [14.6, 42.0], [14.9, 41.75], [14.5, 42.25]],
-  nap: [[14.6, 40.8], [15.8, 40.2], [16.2, 39.0], [15.9, 38.3], [14.0, 41.25]],
+  nap: [[15.2, 40.5], [15.8, 40.2], [16.2, 39.0], [15.9, 38.3]],
   ser: [[20.6, 43.8], [21.5, 42.1]],
   alb: [[19.9, 41.2]],
   gre: [[21.9, 39.2], [22.3, 37.5], [23.5, 40.6], [22.0, 41.2]],
@@ -146,6 +146,29 @@ for (const f of geo.features) {
   }
 }
 
+
+// Italie un peu épaissie (demande de Thomas) : la péninsule gagne une case de terre tout autour,
+// sans toucher aux Balkans, à la Sicile, à la Corse ni à la Sardaigne.
+{
+  const balkLon = (lat) => 19.4 - (lat - 41.8) * 1.85; // côte est de l'Adriatique, approchée
+  const italian = (lon, lat) => lat > 37.8 && lat < 45.9 && lon > 6.6 && lon < 18.8
+    && lon < balkLon(lat) - 0.9
+    && !(lon < 15.5 && lat < 38.4) // Sicile
+    && !(lon < 9.9 && lat < 43.2); // Corse, Sardaigne
+  const add = [];
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+    if (land[y * W + x]) continue;
+    const lon = LON0 + (x + 0.5) * RES, lat = LAT0 + (y + 0.5) * RES;
+    if (!italian(lon, lat)) continue;
+    let near = false;
+    for (let dy = -1; dy <= 1 && !near; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const j = (y + dy) * W + x + dx;
+      if (land[j] && italian(LON0 + (x + dx + 0.5) * RES, LAT0 + (y + dy + 0.5) * RES)) { near = true; break; }
+    }
+    if (near) add.push(y * W + x);
+  }
+  for (const j of add) land[j] = 1;
+}
 
 // Détroit de l'Øresund : sur le plateau, le Danemark touche la Suède ; on y pose un pont de terre d'une case.
 for (let lat = 55.5; lat <= 56.2; lat += 0.2) for (let lon = 12.4; lon <= 13.0; lon += 0.2) land[Math.floor(cy(lat)) * W + Math.floor(cx(lon))] = 1;
