@@ -4,13 +4,13 @@ export type Power = 'AUS' | 'ENG' | 'FRA' | 'GER' | 'ITA' | 'RUS' | 'TUR';
 export const POWERS: Power[] = ['AUS', 'ENG', 'FRA', 'GER', 'ITA', 'RUS', 'TUR'];
 
 export const POWER_INFO: Record<Power, { name: string; adj: string; color: string }> = {
-  AUS: { name: 'Autriche-Hongrie', adj: 'autrichien', color: '#e63946' },
-  ENG: { name: 'Angleterre', adj: 'anglais', color: '#9b5cff' },
-  FRA: { name: 'France', adj: 'français', color: '#2979ff' },
-  GER: { name: 'Allemagne', adj: 'allemand', color: '#ff8c1a' },
-  ITA: { name: 'Italie', adj: 'italien', color: '#2fc95a' },
-  RUS: { name: 'Russie', adj: 'russe', color: '#19d3c5' },
-  TUR: { name: 'Turquie', adj: 'turc', color: '#ffd31a' },
+  AUS: { name: 'Autriche-Hongrie', adj: 'autrichien', color: '#ff1e3c' },
+  ENG: { name: 'Angleterre', adj: 'anglais', color: '#9b30ff' },
+  FRA: { name: 'France', adj: 'français', color: '#1565ff' },
+  GER: { name: 'Allemagne', adj: 'allemand', color: '#ff7b00' },
+  ITA: { name: 'Italie', adj: 'italien', color: '#00c83c' },
+  RUS: { name: 'Russie', adj: 'russe', color: '#00d2e6' },
+  TUR: { name: 'Turquie', adj: 'turc', color: '#ffd400' },
 };
 
 export type ProvType = 'land' | 'coast' | 'sea';

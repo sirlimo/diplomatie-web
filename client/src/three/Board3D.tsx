@@ -53,7 +53,8 @@ export interface BoardProps {
   unitMenu?: { loc: string; type: 'A' | 'F'; node: React.ReactNode };
 }
 
-const SEASON_LAND: Record<Season, string> = { S: '#a9c98a', F: '#c8b07a', W: '#cfd9d6' };
+// terres neutres couleur parchemin, pour que les couleurs des puissances ressortent
+const SEASON_LAND: Record<Season, string> = { S: '#d8cca2', F: '#cdb27a', W: '#e2e6e4' };
 
 function shapesOf(polys: Ring[][]): THREE.Shape[] {
   return polys.map((rings) => {
@@ -154,7 +155,7 @@ function Scene({ state, arrows, highlights, selected, focus, unitMenu, onProvinc
         />
       ))}
       <Borders />
-      <SupplyCenters state={shownState} />
+      <SupplyCenters state={shownState} markers={mode !== 'diplomat'} />
       <Decor season={shownState.season} sparse={mode !== 'diplomat'} />
       {mode === 'diplomat' ? <Labels small /> : <MapLabels />}
       <UnitScale.Provider value={mode === 'diplomat' ? 1 : 1.6}>
@@ -219,13 +220,16 @@ function ProvinceTile({ id, state, highlighted, dimmed, hovered, selected, onCli
     const base = new THREE.Color(SEASON_LAND[state.season]);
     const owner = p.sc ? state.centers[id] : undefined;
     const occupant = state.units.find((u) => provOf(u.loc) === id)?.power;
-    if (owner) base.lerp(new THREE.Color(POWER_INFO[owner].color), state.season === 'W' ? 0.6 : 0.75);
-    else if (occupant) base.lerp(new THREE.Color(POWER_INFO[occupant].color), 0.22);
+    if (owner) base.copy(new THREE.Color(POWER_INFO[owner].color));
+    else if (occupant) base.lerp(new THREE.Color(POWER_INFO[occupant].color), 0.3);
     if (dimmed) return base.lerp(new THREE.Color('#5d6066'), 0.75).multiplyScalar(0.62);
     if (hovered) base.offsetHSL(0, 0, 0.08);
     return base;
   }, [sea, hovered, state, id, p.sc, dimmed]);
   const glow = selected ? 0.35 : highlighted ? 0.16 : 0;
+  // couleur vive des puissances : un peu d'émission pour qu'elle ne soit pas ternie par l'éclairage
+  const owner = !sea && p.sc ? state.centers[id] : undefined;
+  const ownGlow = owner && !dimmed ? POWER_INFO[owner].color : null;
   return (
     <mesh
       geometry={geo}
@@ -243,8 +247,8 @@ function ProvinceTile({ id, state, highlighted, dimmed, hovered, selected, onCli
         metalness={sea ? 0.1 : 0}
         transparent={sea}
         opacity={sea ? 0.82 : 1}
-        emissive={selected ? '#ffe9a6' : highlighted ? (hovered ? '#fff3b0' : '#ffe9a6') : '#000000'}
-        emissiveIntensity={highlighted && hovered ? 0.4 : glow}
+        emissive={selected ? '#ffe9a6' : highlighted ? (hovered ? '#fff3b0' : '#ffe9a6') : ownGlow ?? '#000000'}
+        emissiveIntensity={highlighted && hovered ? 0.4 : glow || (ownGlow ? 0.28 : 0)}
       />
     </mesh>
   );
@@ -312,10 +316,46 @@ function CenterFlag({ prov, owner }: { prov: string; owner?: Power }) {
   );
 }
 
-function SupplyCenters({ state }: { state: GameState }) {
+const STAR = (() => {
+  const sh = new THREE.Shape();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 ? 0.42 : 1, a = Math.PI / 2 + (i * Math.PI) / 5;
+    if (i) sh.lineTo(Math.cos(a) * r, Math.sin(a) * r); else sh.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+  }
+  return new THREE.ExtrudeGeometry(sh, { depth: 0.25, bevelEnabled: false });
+})();
+
+/** Vue Ordres : une grande étoile à plat marque chaque centre, aux couleurs du propriétaire (crème si neutre). */
+function CenterMarker({ prov, owner }: { prov: string; owner?: Power }) {
+  const g = useRef<THREE.Group>(null);
+  const changed = useRef(0);
+  const first = useRef(true);
+  useEffect(() => { if (first.current) { first.current = false; return; } changed.current = performance.now(); }, [owner]);
+  useFrame(() => {
+    if (!g.current) return;
+    const t = (performance.now() - changed.current) / 1000;
+    g.current.scale.setScalar(t < 0.8 ? 1 + Math.sin((t / 0.8) * Math.PI) * 0.6 : 1);
+  });
+  const [x, z] = layoutOf(prov).flag;
+  const color = owner ? POWER_INFO[owner].color : '#f6efdc';
+  return (
+    <group ref={g} position={[x, heightOf(prov) + 0.01, z]}>
+      <mesh geometry={STAR} rotation-x={-Math.PI / 2} scale={[0.36, 0.36, 0.12]} raycast={noRay}>
+        <meshBasicMaterial color="#17120a" />
+      </mesh>
+      <mesh geometry={STAR} rotation-x={-Math.PI / 2} position={[0, 0.02, 0]} scale={[0.27, 0.27, 0.12]} raycast={noRay}>
+        <meshBasicMaterial color={color} toneMapped={false} />
+      </mesh>
+    </group>
+  );
+}
+
+function SupplyCenters({ state, markers }: { state: GameState; markers?: boolean }) {
   return (
     <group>
-      {PROVINCES.filter((p) => p.sc).map((p) => <CenterFlag key={p.id} prov={p.id} owner={state.centers[p.id]} />)}
+      {PROVINCES.filter((p) => p.sc).map((p) => markers
+        ? <CenterMarker key={p.id} prov={p.id} owner={state.centers[p.id]} />
+        : <CenterFlag key={p.id} prov={p.id} owner={state.centers[p.id]} />)}
     </group>
   );
 }
@@ -364,7 +404,7 @@ function Labels({ small }: { small?: boolean }) {
 const noRay = () => null;
 
 function makeMapLabel(spot: LabelSpot, sea: boolean): { tex: THREE.CanvasTexture; w: number; h: number } {
-  const PX = 64; // pixels par em
+  const PX = 96; // pixels par em
   const c = document.createElement('canvas');
   const ctx = c.getContext('2d')!;
   const font = sea ? `italic 500 ${PX}px Georgia, 'Times New Roman', serif` : `700 ${PX}px Cinzel, Georgia, serif`;
@@ -383,10 +423,10 @@ function makeMapLabel(spot: LabelSpot, sea: boolean): { tex: THREE.CanvasTexture
     let x = (w - lineW(line)) / 2;
     const y = pad + lh * (i + 0.5) + PX * 0.04;
     for (const ch of line) {
-      ctx.lineWidth = PX * (sea ? 0.12 : 0.1);
-      ctx.strokeStyle = sea ? 'rgba(8,24,44,0.55)' : 'rgba(255,246,222,0.6)';
+      ctx.lineWidth = PX * 0.2;
+      ctx.strokeStyle = sea ? 'rgba(6,20,38,0.8)' : 'rgba(255,248,228,0.88)';
       ctx.strokeText(ch, x, y);
-      ctx.fillStyle = sea ? '#d6e6f0' : '#24160a';
+      ctx.fillStyle = sea ? '#eef6fb' : '#1c1006';
       ctx.fillText(ch, x, y);
       x += ctx.measureText(ch).width + spacing;
     }
@@ -402,7 +442,7 @@ function MapLabels() {
   const [fontsReady, setReady] = useState(false);
   useEffect(() => {
     let alive = true;
-    Promise.all([document.fonts.load('700 64px Cinzel'), document.fonts.load('italic 500 64px Georgia')])
+    Promise.all([document.fonts.load('700 96px Cinzel'), document.fonts.load('italic 500 96px Georgia')])
       .catch(() => null)
       .finally(() => { if (alive) setReady(true); });
     return () => { alive = false; };
@@ -420,10 +460,19 @@ function MapLabels() {
     });
   }, [fontsReady]);
   useEffect(() => () => items.forEach((i) => i.tex.dispose()), [items]);
+  // de loin, les noms grossissent un peu pour rester lisibles
+  const refs = useRef<(THREE.Mesh | null)[]>([]);
+  const lastK = useRef(0);
+  useFrame(({ camera }) => {
+    const k = Math.min(2.4, Math.max(1, camera.position.y / 26) ** 0.95);
+    if (Math.abs(k - lastK.current) < 0.01) return;
+    lastK.current = k;
+    for (const m of refs.current) m?.scale.setScalar(k);
+  });
   return (
     <group>
-      {items.map((l) => (
-        <mesh key={l.id} position={[l.spot.x, l.y, l.spot.z]} rotation={[-Math.PI / 2, 0, l.spot.angle]} renderOrder={4} raycast={noRay}>
+      {items.map((l, i) => (
+        <mesh key={l.id} ref={(m) => { refs.current[i] = m; if (m && lastK.current) m.scale.setScalar(lastK.current); }} position={[l.spot.x, l.y, l.spot.z]} rotation={[-Math.PI / 2, 0, l.spot.angle]} renderOrder={4} raycast={noRay}>
           <planeGeometry args={[l.w, l.h]} />
           <meshBasicMaterial map={l.tex} transparent depthWrite={false} polygonOffset polygonOffsetFactor={-2} toneMapped={false} />
         </mesh>
