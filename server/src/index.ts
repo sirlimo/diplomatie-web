@@ -92,9 +92,9 @@ io.on('connection', (socket) => {
     ack?.({ ok: true, game: games.view(g, userOf(socket)) });
   });
 
-  handle<{ name: string; visibility: 'public' | 'private'; deadline: DeadlineConfig; power?: Power | 'random'; pigeonInterception?: boolean }>('game:create', (p, user) => {
+  handle<{ name: string; visibility: 'public' | 'private'; deadline: DeadlineConfig; power?: Power | 'random'; pigeonInterception?: boolean; sandbox?: boolean }>('game:create', (p, user) => {
     const g = games.create(user, p);
-    games.join(g, user, p.power ?? 'random');
+    if (!p.sandbox) games.join(g, user, p.power ?? 'random');
     return { id: g.id };
   });
   handle<{ id: string; power: Power | 'random'; code?: string }>('game:join', (p, user) => {
@@ -106,6 +106,9 @@ io.on('connection', (socket) => {
   handle<{ id: string; power: Power; on: boolean }>('game:bot', (p, user) => games.setBot(gameOf(p.id), user, p.power, p.on));
   handle<{ id: string }>('game:start', (p, user) => games.start(gameOf(p.id), user));
   handle<{ id: string; orders: Order[]; ready: boolean }>('orders:submit', (p, user) => games.submit(gameOf(p.id), user, p.orders, !!p.ready));
+  handle<{ id: string; power: Power }>('sandbox:as', (p, user) => games.sandboxAs(gameOf(p.id), user, p.power));
+  handle<{ id: string; edit: Parameters<GameManager['sandboxEdit']>[2] }>('sandbox:edit', (p, user) => games.sandboxEdit(gameOf(p.id), user, p.edit));
+  handle<{ id: string }>('sandbox:resolve', (p, user) => games.sandboxResolve(gameOf(p.id), user));
   handle<{ id: string; on: boolean }>('game:draw', (p, user) => games.voteDraw(gameOf(p.id), user, !!p.on));
 
   // ----- Diplomatie incarnée -----

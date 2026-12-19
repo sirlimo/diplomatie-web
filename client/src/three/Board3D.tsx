@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
-import { OrbitControls, QuadraticBezierLine, Line } from '@react-three/drei';
+import { Html, OrbitControls, QuadraticBezierLine, Line } from '@react-three/drei';
 import * as THREE from 'three';
 import {
   PROV, PROVINCES, POWER_INFO, provOf,
@@ -47,6 +47,10 @@ export interface BoardProps {
   onPalaceClick?: (p: Power) => void;
   palaceEdit?: { editing: boolean; placing: PalaceItem['kind'] | null; onPlace: (x: number, z: number) => void; onRemove: (i: number) => void };
   onExitPalace?: () => void;
+  /** Mise en avant : les cases hors de `highlights` (et de la sélection) sont grisées. */
+  focus?: boolean;
+  /** Fenêtre affichée au-dessus d'une unité (menu d'ordres). */
+  unitMenu?: { loc: string; type: 'A' | 'F'; node: React.ReactNode };
 }
 
 const SEASON_LAND: Record<Season, string> = { S: '#a9c98a', F: '#c8b07a', W: '#cfd9d6' };
@@ -127,7 +131,7 @@ function Inside(props: BoardProps) {
   );
 }
 
-function Scene({ state, arrows, highlights, selected, onProvinceClick, onProvinceRightClick, onHover, anim, onAnimDone, mode, avatars, mySid, closed, pigeons, palaceCounts, onPalaceClick }: BoardProps) {
+function Scene({ state, arrows, highlights, selected, focus, unitMenu, onProvinceClick, onProvinceRightClick, onHover, anim, onAnimDone, mode, avatars, mySid, closed, pigeons, palaceCounts, onPalaceClick }: BoardProps) {
   const hl = useMemo(() => new Set(highlights), [highlights]);
   const [hover, setHover] = useState<string | null>(null);
   const shownState = anim ? anim.record.state : state;
@@ -141,6 +145,7 @@ function Scene({ state, arrows, highlights, selected, onProvinceClick, onProvinc
           id={p.id}
           state={shownState}
           highlighted={hl.has(p.id)}
+          dimmed={!!focus && !hl.has(p.id) && !(selected && provOf(selected) === p.id)}
           hovered={hover === p.id}
           selected={selected ? provOf(selected) === p.id : false}
           onClick={(id) => { if (mode !== 'diplomat') onProvinceClick?.(id); }}
@@ -158,6 +163,14 @@ function Scene({ state, arrows, highlights, selected, onProvinceClick, onProvinc
         : <Units units={state.units} dislodged={state.dislodged.map((d) => d.unit)} selected={selected} onProvinceClick={onProvinceClick} />}
       </UnitScale.Provider>
       {(anim ? anim.record.orders.map((o) => ({ order: o.order, power: o.power, result: o.result, unitType: o.unitType })) : arrows).map((a, i) => <OrderArrow key={i} spec={a} />)}
+      {unitMenu && mode !== 'diplomat' && !anim && (() => {
+        const [x, y, z] = unitPos(unitMenu.type, unitMenu.loc);
+        return (
+          <Html position={[x, y + 0.9, z]} center zIndexRange={[20, 10]} style={{ pointerEvents: 'none' }}>
+            <div className="unit-menu-anchor">{unitMenu.node}</div>
+          </Html>
+        );
+      })()}
       <Weather key={shownState.season} season={shownState.season} />
       {mode === 'diplomat' && POWERS.map((p) => (
         <PalaceBuilding key={p} power={p} count={palaceCounts?.[p] ?? 0} closed={!!closed?.[p]} onClick={() => onPalaceClick?.(p)} />
@@ -191,23 +204,27 @@ function Neutral({ onClick }: { onClick?: (x: number, z: number) => void }) {
   );
 }
 
-function ProvinceTile({ id, state, highlighted, hovered, selected, onClick, onRightClick, onHover }: {
-  id: string; state: GameState; highlighted: boolean; hovered: boolean; selected: boolean;
+function ProvinceTile({ id, state, highlighted, dimmed, hovered, selected, onClick, onRightClick, onHover }: {
+  id: string; state: GameState; highlighted: boolean; dimmed?: boolean; hovered: boolean; selected: boolean;
   onClick?: (p: string, point: THREE.Vector3) => void; onRightClick?: (p: string) => void; onHover: (on: boolean) => void;
 }) {
   const p = PROV[id];
   const sea = p.type === 'sea';
   const geo = useMemo(() => extrude(MAP.provinces[id].polys, sea ? SEA_H : LAND_H), [id, sea]);
   const color = useMemo(() => {
-    if (sea) return new THREE.Color(hovered ? '#3a87bd' : '#2a6894');
+    if (sea) {
+      const c = new THREE.Color(hovered && !dimmed ? '#3a87bd' : '#2a6894');
+      return dimmed ? c.lerp(new THREE.Color('#1c2a36'), 0.6) : c;
+    }
     const base = new THREE.Color(SEASON_LAND[state.season]);
     const owner = p.sc ? state.centers[id] : undefined;
     const occupant = state.units.find((u) => provOf(u.loc) === id)?.power;
     if (owner) base.lerp(new THREE.Color(POWER_INFO[owner].color), state.season === 'W' ? 0.6 : 0.75);
     else if (occupant) base.lerp(new THREE.Color(POWER_INFO[occupant].color), 0.22);
+    if (dimmed) return base.lerp(new THREE.Color('#5d6066'), 0.75).multiplyScalar(0.62);
     if (hovered) base.offsetHSL(0, 0, 0.08);
     return base;
-  }, [sea, hovered, state, id, p.sc]);
+  }, [sea, hovered, state, id, p.sc, dimmed]);
   const glow = selected ? 0.35 : highlighted ? 0.16 : 0;
   return (
     <mesh
@@ -434,6 +451,13 @@ function UnitMesh({ unit, dislodged, selected, anim }: { unit: Unit; dislodged?:
   return (
     <group scale={k}>
       {unit.type === 'A' ? <TankModel color={color} anim={anim} /> : <SteamshipModel color={color} anim={anim} />}
+      {k > 1 && (
+        // vue Ordres : un socle aux couleurs de la puissance, lisible même de très loin
+        <group position={[0, 0.015, 0]} rotation-x={-Math.PI / 2}>
+          <mesh renderOrder={3}><circleGeometry args={[0.44, 28]} /><meshBasicMaterial color={color} transparent opacity={0.92} depthWrite={false} /></mesh>
+          <mesh renderOrder={3} position={[0, 0, 0.001]}><ringGeometry args={[0.44, 0.5, 28]} /><meshBasicMaterial color="#14110c" transparent opacity={0.85} depthWrite={false} /></mesh>
+        </group>
+      )}
       {selected && (
         <mesh rotation-x={-Math.PI / 2} position={[0, 0.02, 0]}>
           <ringGeometry args={[0.42, 0.52, 24]} />

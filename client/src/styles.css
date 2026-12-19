@@ -262,20 +262,36 @@ label.check input { width: auto; }
   color: #e9e2cf; background: rgba(13,27,42,.72); padding: 6px 14px; border-radius: 999px; pointer-events: none; }
 
 /* ── Barre d'ordre flottante (unité sélectionnée) ── */
-.order-bar { position: fixed; left: calc(50% - 170px); bottom: 22px; transform: translateX(-50%); z-index: 12;
-  background: rgba(16,22,32,.92); border: 1px solid rgba(232,196,110,.45); border-radius: 14px; padding: 10px 12px;
-  box-shadow: 0 10px 30px rgba(0,0,0,.45); max-width: min(720px, calc(100vw - 420px)); }
-.order-bar-head { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
-.order-bar-head strong { font-family: Cinzel, serif; color: #f3d58a; font-size: 14px; }
-.order-bar-head span { color: #cfd6df; font-size: 12.5px; }
-.order-bar-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-.order-bar-actions button { background: #223044; color: #eef2f6; border: 1px solid #34465e; border-radius: 9px; padding: 6px 10px;
-  font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
-.order-bar-actions button:hover { background: #2c3e57; }
-.order-bar-actions button.on { background: #e0b43c; color: #1d1608; border-color: #e0b43c; }
-.order-bar-actions button.ghost { background: transparent; }
-.order-bar kbd { font: 600 10.5px Inter, sans-serif; background: rgba(255,255,255,.14); border-radius: 4px; padding: 1px 5px; }
-.order-bar-actions button.on kbd { background: rgba(0,0,0,.15); }
+/* ── Menu d'ordres au-dessus de l'unité ── */
+.unit-menu-anchor { transform: translateY(-50%); }
+.unit-menu { pointer-events: auto; display: flex; flex-direction: column; gap: 4px; min-width: 170px;
+  background: rgba(16,22,32,.94); border: 1px solid rgba(232,196,110,.55); border-radius: 12px; padding: 8px;
+  box-shadow: 0 10px 28px rgba(0,0,0,.5); color: #eef2f6; position: relative; }
+.unit-menu::after { content: ''; position: absolute; left: 50%; bottom: -7px; width: 12px; height: 12px; transform: translateX(-50%) rotate(45deg);
+  background: rgba(16,22,32,.94); border-right: 1px solid rgba(232,196,110,.55); border-bottom: 1px solid rgba(232,196,110,.55); }
+.unit-menu-head { font-family: Cinzel, serif; color: #f3d58a; font-size: 13px; white-space: nowrap; padding: 0 2px 2px; }
+.unit-menu button { background: #223044; color: #eef2f6; border: 1px solid #34465e; border-radius: 8px; padding: 6px 9px;
+  font-size: 13px; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; white-space: nowrap; }
+.unit-menu button:hover { background: #e0b43c; color: #1d1608; border-color: #e0b43c; }
+.unit-menu button.ghost { background: transparent; }
+.unit-menu button.ghost:hover { background: rgba(255,255,255,.1); color: #eef2f6; border-color: #34465e; }
+.unit-menu kbd { font: 600 10.5px Inter, sans-serif; background: rgba(255,255,255,.14); border-radius: 4px; padding: 1px 5px; }
+.unit-menu.compact { min-width: 220px; max-width: 260px; }
+.unit-menu.compact p { margin: 0; font-size: 12.5px; color: #cfd6df; white-space: normal; }
+.unit-menu .row { display: flex; gap: 6px; }
+.unit-menu .row button { flex: 1; justify-content: center; }
+
+/* ── Bac à sable ── */
+.sandbox-bar { position: fixed; left: calc(50% - 180px); bottom: 18px; transform: translateX(-50%); z-index: 12;
+  display: flex; flex-direction: column; gap: 6px; background: rgba(16,22,32,.92); border: 1px solid rgba(232,196,110,.45);
+  border-radius: 14px; padding: 8px 10px; box-shadow: 0 10px 30px rgba(0,0,0,.45); color: #eef2f6; }
+.sandbox-bar .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.sandbox-bar .lbl { font-family: Cinzel, serif; color: #f3d58a; font-size: 12px; margin-right: 4px; }
+.sandbox-bar button { background: #223044; color: #eef2f6; border: 1px solid #34465e; border-radius: 8px; padding: 5px 9px; font-size: 12.5px; cursor: pointer; }
+.sandbox-bar button.on { background: #e0b43c; color: #1d1608; border-color: #e0b43c; }
+.sandbox-bar button.pw { width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 2px solid transparent; }
+.sandbox-bar button.pw.on { border-color: #fff; box-shadow: 0 0 0 2px rgba(255,255,255,.35); }
+.sandbox-bar button.go { background: #2f7d4f; border-color: #3d9a63; }
 
 /* ── Fenêtre vocale ── */
 .voice-widget { position: fixed; left: 16px; top: 72px; z-index: 14; width: 290px; background: rgba(16,22,32,.9);

@@ -1,7 +1,7 @@
 // Gestion des parties : salons, sièges, ordres secrets, échéances, bots, historique.
 import crypto from 'node:crypto';
 import {
-  POWERS, botOrders, initialState, phaseName, powersToAct, processPhase, provOf, writeJournal,
+  MAP, POWERS, PROV, botOrders, initialState, phaseName, powersToAct, processPhase, provOf, writeJournal,
   type GameState, type Order, type PhaseRecord, type Power, type Social,
 } from '@diplo/shared';
 import { loadGames, saveGame, type User } from './store';
@@ -29,7 +29,9 @@ export interface Game {
   history: PhaseRecord[];
   drawVotes: Power[];
   result?: { winner?: Power; draw?: Power[] };
-  options?: { pigeonInterception: boolean };
+  options?: { pigeonInterception: boolean; sandbox?: boolean };
+  /** Bac à sable : puissance que le créateur incarne en ce moment (il les contrôle toutes). */
+  sandboxPower?: Power;
   social?: Social;
 }
 
@@ -68,7 +70,7 @@ export class GameManager {
       }));
   }
 
-  create(user: User, opts: { name: string; visibility: 'public' | 'private'; deadline: DeadlineConfig; pigeonInterception?: boolean }): Game {
+  create(user: User, opts: { name: string; visibility: 'public' | 'private'; deadline: DeadlineConfig; pigeonInterception?: boolean; sandbox?: boolean }): Game {
     const g: Game = {
       id: crypto.randomBytes(5).toString('hex'),
       name: opts.name.slice(0, 60) || 'Partie sans nom',
@@ -84,15 +86,80 @@ export class GameManager {
       ready: [],
       history: [],
       drawVotes: [],
-      options: { pigeonInterception: !!opts.pigeonInterception },
+      options: { pigeonInterception: !!opts.pigeonInterception, sandbox: !!opts.sandbox },
     };
+    if (opts.sandbox) {
+      // Bac à sable : une seule personne joue les 7 puissances, sans chrono, la partie démarre tout de suite
+      g.visibility = 'private';
+      g.deadline = { mode: 'none' };
+      for (const p of POWERS) g.seats[p] = { userId: user.id, name: user.name, bot: false, avatar: user.avatar };
+      g.sandboxPower = 'FRA';
+      g.status = 'active';
+    }
     this.games.set(g.id, g);
-    this.persist(g);
+    if (opts.sandbox) this.beginPhase(g);
+    else this.persist(g);
     return g;
+  }
+
+  private sandboxOwner(g: Game, user: User) {
+    if (!g.options?.sandbox) throw new Error('Réservé au bac à sable');
+    if (g.createdBy !== user.id) throw new Error('Seul le créateur peut modifier le bac à sable');
+    if (g.status !== 'active') throw new Error('La partie est terminée');
+  }
+
+  /** Bac à sable : changer de puissance incarnée. */
+  sandboxAs(g: Game, user: User, power: Power) {
+    this.sandboxOwner(g, user);
+    if (!POWERS.includes(power)) throw new Error('Puissance inconnue');
+    g.sandboxPower = power;
+    this.changed(g);
+  }
+
+  /** Bac à sable : poser / retirer une unité, changer le propriétaire d'un centre. */
+  sandboxEdit(g: Game, user: User, e: { action: 'place'; power: Power; type: 'A' | 'F'; prov: string } | { action: 'remove'; prov: string } | { action: 'center'; prov: string; owner: Power | null }) {
+    this.sandboxOwner(g, user);
+    const st = g.state;
+    if (st.phase !== 'M') throw new Error('On modifie la carte pendant une phase de mouvements : résous d\'abord cette phase.');
+    const prov = PROV[e.prov];
+    if (!prov) throw new Error('Territoire inconnu');
+    const dropOrders = () => {
+      for (const p of POWERS) g.orders[p] = (g.orders[p] ?? []).filter((o) => o.type === 'W' || provOf(o.loc) !== e.prov);
+      g.ready = [];
+    };
+    if (e.action === 'center') {
+      if (!prov.sc) throw new Error(`${prov.name} n'est pas un centre de ravitaillement`);
+      if (e.owner && POWERS.includes(e.owner)) st.centers[e.prov] = e.owner;
+      else delete st.centers[e.prov];
+    } else if (e.action === 'remove') {
+      st.units = st.units.filter((u) => provOf(u.loc) !== e.prov);
+      dropOrders();
+    } else {
+      if (!POWERS.includes(e.power)) throw new Error('Puissance inconnue');
+      if (e.type === 'A' && prov.type === 'sea') throw new Error('Une armée ne va pas en mer');
+      if (e.type === 'F' && prov.type === 'land') throw new Error('Une flotte doit être en mer ou sur une côte');
+      let loc = e.prov;
+      const coasts = Object.keys(MAP.coasts).filter((c) => c.startsWith(e.prov + '/'));
+      if (e.type === 'F' && coasts.length) {
+        // côte multiple : un nouveau clic fait passer la flotte sur l'autre côte
+        const here = st.units.find((u) => provOf(u.loc) === e.prov && u.type === 'F' && u.power === e.power);
+        loc = here ? coasts[(coasts.indexOf(here.loc) + 1) % coasts.length] : coasts[0];
+      }
+      st.units = [...st.units.filter((u) => provOf(u.loc) !== e.prov), { type: e.type, power: e.power, loc }];
+      dropOrders();
+    }
+    this.changed(g);
+  }
+
+  /** Bac à sable : résoudre la phase tout de suite (les unités sans ordre tiennent). */
+  sandboxResolve(g: Game, user: User) {
+    this.sandboxOwner(g, user);
+    this.resolve(g);
   }
 
   powerOf(g: Game, userId?: string): Power | null {
     if (!userId) return null;
+    if (g.options?.sandbox) return g.createdBy === userId ? g.sandboxPower ?? 'FRA' : null;
     return (POWERS.find((p) => g.seats[p]?.userId === userId) as Power | undefined) ?? null;
   }
 

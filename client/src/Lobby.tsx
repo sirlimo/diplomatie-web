@@ -90,12 +90,13 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
   const [adjust, setAdjust] = useState(5);
   const [power, setPower] = useState<Power | 'random'>('random');
   const [intercept, setIntercept] = useState(true);
+  const [sandbox, setSandbox] = useState(false);
   const [err, setErr] = useState('');
 
   const submit = async () => {
     const deadline: DeadlineConfig = mode === 'none' ? { mode } : { mode, movement, retreat, adjust };
     try {
-      const r = await call<{ id: string }>('game:create', { name, visibility, deadline, power, pigeonInterception: intercept });
+      const r = await call<{ id: string }>('game:create', { name, visibility, deadline, power, pigeonInterception: intercept, sandbox });
       location.hash = `#/partie/${r.id}`;
     } catch (e) { setErr((e as Error).message); }
   };
@@ -125,6 +126,7 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
             <label>Ajustements (min)<input type="number" min={1} value={adjust} onChange={(e) => setAdjust(+e.target.value)} /></label>
           </div>
         )}
+        <label className="check"><input type="checkbox" checked={sandbox} onChange={(e) => setSandbox(e.target.checked)} /> 🧪 Bac à sable : je joue les 7 puissances, je pose les unités où je veux et je résous quand je veux (pour tester)</label>
         <label className="check"><input type="checkbox" checked={intercept} onChange={(e) => setIntercept(e.target.checked)} /> Les pigeons voyageurs peuvent être interceptés au-dessus des troupes étrangères</label>
         <label>Ta puissance
           <select value={power} onChange={(e) => setPower(e.target.value as Power | 'random')}>

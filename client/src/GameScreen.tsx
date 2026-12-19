@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  EMOTES, PALACE_FLOORS, PALACE_ITEMS, PALACE_WALLS, PALACE_XZ, POWER_INFO, PROV, adjustmentCounts, canReachProvince, locName, phaseLabel, provOf, provinceAt, zoneOwner,
+  EMOTES, POWERS, PALACE_FLOORS, PALACE_ITEMS, PALACE_WALLS, PALACE_XZ, POWER_INFO, PROV, adjustmentCounts, canReachProvince, locName, phaseLabel, provOf, provinceAt, zoneOwner,
   type Avatar, type FeedItem, type Order, type PalaceConfig, type PalaceItem, type PhaseRecord, type Power, type PresencePayload,
 } from '@diplo/shared';
 import { call, socket, type GameView, type Me } from './api';
 import { Board3D, type ArrowSpec } from './three/Board3D';
-import { clickProvince, emptyEditor, highlights, setOrder, type Editor } from './orderEditor';
+import { canConvoyUnit, clickProvince, emptyEditor, highlights, setOrder, type Editor } from './orderEditor';
 import { HistoryTab, JournalTab, OrdersTab, PowersTab, SeatPicker } from './panels/OrderPanels';
 import { DiplomacyPanel } from './panels/DiplomacyPanel';
 import { VoiceWidget } from './panels/VoiceWidget';
@@ -23,6 +23,7 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
   const [draft, setDraft] = useState<Order[]>([]);
   const [editor, setEditor] = useState<Editor>(emptyEditor);
   const [hover, setHover] = useState<string | null>(null);
+  const [sbTool, setSbTool] = useState<'orders' | 'A' | 'F' | 'remove' | 'center'>('orders');
   const [tab, setTab] = useState<Tab>('orders');
   const [replay, setReplay] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -133,7 +134,7 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
   // Nouvelle phase : reprendre les ordres enregistrés sur le serveur
   useEffect(() => {
     if (!game) return;
-    const k = `${game.state.season}${game.state.year}${game.state.phase}${game.status}`;
+    const k = `${game.state.season}${game.state.year}${game.state.phase}${game.status}${game.myPower}`;
     if (k !== phaseKey.current) {
       phaseKey.current = k;
       setDraft(game.myOrders);
@@ -172,7 +173,15 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
     if (my) call('orders:submit', { id, orders, ready }).catch((e) => toast(e.message));
   };
 
+  const sandbox = !!game.options?.sandbox && game.status === 'active';
   const onClick = (prov: string) => {
+    if (sandbox && my && sbTool !== 'orders' && replay === null) {
+      const edit = sbTool === 'remove' ? { action: 'remove', prov }
+        : sbTool === 'center' ? { action: 'center', prov, owner: state.centers[prov] === my ? null : my }
+        : { action: 'place', prov, power: my, type: sbTool };
+      call('sandbox:edit', { id, edit }).catch((e) => toast(e.message));
+      return;
+    }
     if (!canOrder || !my) return;
     const r = clickProvince(state, my, editor, prov, delta);
     setEditor(r.editor);
@@ -198,7 +207,7 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
   };
 
   const selUnit = state.phase === 'M' && editor.sel ? state.units.find((u) => u.loc === editor.sel) : undefined;
-  const canConvoy = !!selUnit && selUnit.type === 'F' && PROV[provOf(selUnit.loc)].type === 'sea';
+  const canConvoy = canConvoyUnit(selUnit);
   // Raccourcis de la vue Ordres : T tenir, A avancer, S soutenir, C convoyer, Échap annuler
   orderKeys.current = (e) => {
     if (e.key === 'Escape') { setEditor(emptyEditor); return; }
@@ -206,14 +215,38 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
     const k = e.key.toLowerCase();
     if (k === 't' || k === 'h') { push(setOrder(draft, { type: 'H', loc: selUnit.loc })); setEditor(emptyEditor); }
     else if (k === 'a' || k === 'm') setEditor({ sel: selUnit.loc, mode: 'move' });
+    else if (k === 'backspace') setEditor({ sel: selUnit.loc, mode: 'choose' });
     else if (k === 's') setEditor({ sel: selUnit.loc, mode: 'support' });
     else if (k === 'c' && canConvoy) setEditor({ sel: selUnit.loc, mode: 'convoy' });
   };
-  const stepHint = !selUnit ? '' : editor.mode === 'move'
-    ? 'Clique la case où aller (ou l\'unité pour tenir). Clic droit sur une autre unité : la soutenir.'
+  const stepHint = !selUnit || editor.mode === 'choose' ? '' : editor.mode === 'move'
+    ? 'Clique une case éclairée pour y aller.'
     : editor.mode === 'support'
-      ? (editor.supTarget ? `Soutien à ${PROV[editor.supTarget].name} : clique sa destination, ou l'unité elle-même pour la soutenir sur place.` : 'Clique l\'unité à soutenir (la tienne ou une autre).')
+      ? (editor.supTarget ? `Soutien à ${PROV[editor.supTarget].name} : clique où elle va, ou l'unité elle-même pour la soutenir sur place.` : 'Clique l\'unité à soutenir.')
       : (editor.supTarget ? 'Clique la côte où débarquer l\'armée.' : 'Clique l\'armée à transporter.');
+  const holdNow = () => { if (selUnit) { push(setOrder(draft, { type: 'H', loc: selUnit.loc })); setEditor(emptyEditor); } };
+  const unitMenu = effMode === 'orders' && canOrder && selUnit ? {
+    loc: selUnit.loc, type: selUnit.type,
+    node: editor.mode === 'choose' ? (
+      <div className="unit-menu" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="unit-menu-head">{selUnit.type === 'A' ? '🪖 Armée' : '⚓ Flotte'} · {locName(selUnit.loc)}</div>
+        <button onClick={holdNow}>🛡 Tenir <kbd>T</kbd></button>
+        <button onClick={() => setEditor({ sel: selUnit.loc, mode: 'move' })}>➜ Avancer <kbd>A</kbd></button>
+        <button onClick={() => setEditor({ sel: selUnit.loc, mode: 'support' })}>🤝 Soutenir <kbd>S</kbd></button>
+        {canConvoy && <button onClick={() => setEditor({ sel: selUnit.loc, mode: 'convoy' })}>⛵ Convoyer <kbd>C</kbd></button>}
+        <button className="ghost" onClick={() => setEditor(emptyEditor)}>Annuler <kbd>Échap</kbd></button>
+      </div>
+    ) : (
+      <div className="unit-menu compact" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="unit-menu-head">{editor.mode === 'move' ? '➜ Avancer' : editor.mode === 'support' ? '🤝 Soutenir' : '⛵ Convoyer'}</div>
+        <p>{stepHint}</p>
+        <div className="row">
+          <button className="ghost" onClick={() => setEditor({ sel: selUnit.loc, mode: 'choose' })}>← Retour</button>
+          <button className="ghost" onClick={() => setEditor(emptyEditor)}>Annuler</button>
+        </div>
+      </div>
+    ),
+  } : undefined;
 
   const onPalaceClick = (p: Power) => {
     if (effMode !== 'diplomat' || !my) return;
@@ -289,6 +322,8 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
           arrows={anim || effMode === 'diplomat' ? [] : arrows}
           highlights={anim ? [] : hl}
           selected={effMode === 'orders' ? editor.sel : undefined}
+          focus={effMode === 'orders' && canOrder && !!editor.sel && (state.phase === 'M' || state.phase === 'R')}
+          unitMenu={unitMenu}
           onProvinceClick={onClick}
           onProvinceRightClick={onRightClick}
           onHover={setHover}
@@ -395,18 +430,21 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
         </div>
       )}
 
-      {effMode === 'orders' && canOrder && selUnit && (
-        <div className="order-bar">
-          <div className="order-bar-head">
-            <strong>{selUnit.type === 'A' ? '🪖 Armée' : '⚓ Flotte'} · {locName(selUnit.loc)}</strong>
-            <span>{stepHint}</span>
+      {sandbox && effMode === 'orders' && replay === null && (
+        <div className="sandbox-bar">
+          <div className="row">
+            <span className="lbl">Bac à sable · je joue</span>
+            {POWERS.map((p) => (
+              <button key={p} className={`pw ${my === p ? 'on' : ''}`} title={POWER_INFO[p].name} style={{ background: POWER_INFO[p].color }}
+                onClick={() => { setEditor(emptyEditor); call('sandbox:as', { id, power: p }).catch((e) => toast(e.message)); }} />
+            ))}
           </div>
-          <div className="order-bar-actions">
-            <button className={editor.mode === 'move' ? 'on' : ''} onClick={() => setEditor({ sel: selUnit.loc, mode: 'move' })}>➜ Avancer <kbd>A</kbd></button>
-            <button onClick={() => { push(setOrder(draft, { type: 'H', loc: selUnit.loc })); setEditor(emptyEditor); }}>🛡 Tenir <kbd>T</kbd></button>
-            <button className={editor.mode === 'support' ? 'on' : ''} onClick={() => setEditor({ sel: selUnit.loc, mode: 'support' })}>🤝 Soutenir <kbd>S</kbd></button>
-            {canConvoy && <button className={editor.mode === 'convoy' ? 'on' : ''} onClick={() => setEditor({ sel: selUnit.loc, mode: 'convoy' })}>⛵ Convoyer <kbd>C</kbd></button>}
-            <button className="ghost" onClick={() => setEditor(emptyEditor)}>Annuler <kbd>Échap</kbd></button>
+          <div className="row">
+            <span className="lbl">Clic sur la carte</span>
+            {([['orders', '🎯 Ordres'], ['A', '🪖 Poser armée'], ['F', '⚓ Poser flotte'], ['remove', '🗑 Retirer'], ['center', '🚩 Centre']] as const).map(([t, l]) => (
+              <button key={t} className={sbTool === t ? 'on' : ''} onClick={() => { setSbTool(t); setEditor(emptyEditor); }}>{l}</button>
+            ))}
+            <button className="go" onClick={() => call('sandbox:resolve', { id }).catch((e) => toast(e.message))}>⏭ Résoudre la phase</button>
           </div>
         </div>
       )}

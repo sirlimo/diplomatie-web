@@ -50,7 +50,7 @@ export interface GameView {
   myPower: Power | null;
   myOrders: Order[];
   toAct: Power[];
-  options?: { pigeonInterception: boolean };
+  options?: { pigeonInterception: boolean; sandbox?: boolean };
   social?: SocialView;
 }
 

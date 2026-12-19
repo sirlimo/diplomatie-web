@@ -136,7 +136,7 @@ export function SteamshipModel({ color, ghost, anim }: { color: string; ghost?: 
   const gun = useRef<THREE.Group>(null);
   const flash = useRef<THREE.Mesh>(null);
   const m = useMemo(() => ({
-    hull: mat('#1f2328', ghost), stripe: mat('#a33a2c', ghost), deck: mat('#b89065', ghost), cabin: mat('#efe7d6', ghost),
+    hull: mat(color, ghost), stripe: mat('#1f2328', ghost), deck: mat('#b89065', ghost), cabin: mat('#efe7d6', ghost),
     funnel: mat(color, ghost), top: mat('#16181a', ghost), wood: mat('#5b3a22', ghost), paddle: mat('#7a2e22', ghost),
   }), [color, ghost]);
   useFrame(({ clock }, dt) => {
