@@ -15,18 +15,49 @@ function At({ lon, lat, s = 1, ry = 0, children }: { lon: number; lat: number; s
   return <group position={geoPos(lon, lat)} scale={s} rotation-y={ry}>{children}</group>;
 }
 
+/** Profil courbe d'un tronçon de tour à section carrée (lathe à 4 côtés). */
+function towerLathe(y0: number, y1: number, r0: number, r1: number, curve = 1.6) {
+  const pts: THREE.Vector2[] = [];
+  for (let i = 0; i <= 8; i++) {
+    const t = i / 8;
+    pts.push(new THREE.Vector2(r1 + (r0 - r1) * (1 - t) ** curve, y0 + (y1 - y0) * t));
+  }
+  return new THREE.LatheGeometry(pts, 4, Math.PI / 4).toNonIndexed();
+}
+const EIFFEL = {
+  mid: towerLathe(0.34, 0.66, 0.15, 0.065),
+  top: towerLathe(0.68, 1.18, 0.07, 0.012, 2.2),
+};
 function Eiffel() {
-  const c = '#6b4f36';
+  const c = '#7b5a3a', d = '#5e4329';
+  // quatre pieds courbes qui se rejoignent au premier étage, avec les grandes arches
+  const legs = [[1, 1], [1, -1], [-1, 1], [-1, -1]] as const;
   return (
     <group>
-      <mesh position={[0, 0.12, 0]} castShadow><cylinderGeometry args={[0.12, 0.28, 0.24, 4]} /><M c={c} /></mesh>
-      <mesh position={[0, 0.25, 0]} castShadow><boxGeometry args={[0.26, 0.03, 0.26]} /><M c={c} /></mesh>
-      <mesh position={[0, 0.42, 0]} castShadow><cylinderGeometry args={[0.05, 0.12, 0.32, 4]} /><M c={c} /></mesh>
-      <mesh position={[0, 0.72, 0]} castShadow><cylinderGeometry args={[0.012, 0.05, 0.32, 4]} /><M c={c} /></mesh>
+      {legs.map(([sx, sz], i) => (
+        <group key={i}>
+          <mesh position={[sx * 0.2, 0.08, sz * 0.2]} rotation={[-sz * 0.42, 0, sx * 0.42]} castShadow>
+            <boxGeometry args={[0.09, 0.2, 0.09]} /><M c={c} />
+          </mesh>
+          <mesh position={[sx * 0.15, 0.24, sz * 0.15]} rotation={[-sz * 0.3, 0, sx * 0.3]} castShadow>
+            <boxGeometry args={[0.075, 0.16, 0.075]} /><M c={c} />
+          </mesh>
+        </group>
+      ))}
+      {[0, 1, 2, 3].map((i) => (
+        <group key={`a${i}`} rotation-y={(i * Math.PI) / 2}>
+          <mesh position={[0, 0.06, 0.2]}><torusGeometry args={[0.15, 0.016, 4, 12, Math.PI]} /><M c={d} /></mesh>
+        </group>
+      ))}
+      <mesh position={[0, 0.33, 0]} castShadow><boxGeometry args={[0.36, 0.035, 0.36]} /><M c={d} /></mesh>
+      <mesh geometry={EIFFEL.mid} castShadow><M c={c} /></mesh>
+      <mesh position={[0, 0.67, 0]} castShadow><boxGeometry args={[0.17, 0.025, 0.17]} /><M c={d} /></mesh>
+      <mesh geometry={EIFFEL.top} castShadow><M c={c} /></mesh>
+      <mesh position={[0, 1.2, 0]}><boxGeometry args={[0.035, 0.04, 0.035]} /><M c={d} /></mesh>
+      <mesh position={[0, 1.28, 0]}><cylinderGeometry args={[0.004, 0.006, 0.14, 4]} /><M c={d} /></mesh>
     </group>
   );
 }
-
 function BigBen() {
   return (
     <group>
@@ -65,18 +96,46 @@ function BrandenburgGate() {
   );
 }
 
+/** Colisée : trois rangées d'arcades sur une ellipse, l'attique, et un pan effondré côté nord. */
 function Colosseum() {
+  const N = 26, A = 0.34, B = 0.27;
+  const stone = '#d8bf93', shade = '#b89c6c';
+  const pillars: JSX.Element[] = [];
+  for (let i = 0; i < N; i++) {
+    const t = (i / N) * Math.PI * 2;
+    const x = Math.cos(t) * A, z = Math.sin(t) * B;
+    const ruined = Math.sin(t) < -0.55; // pan effondré
+    const tiers = ruined ? 2 : 3;
+    const yaw = -Math.atan2(z / (B * B), x / (A * A));
+    for (let k = 0; k < tiers; k++) {
+      pillars.push(
+        <mesh key={`${i}-${k}`} position={[x, 0.05 + k * 0.1, z]} rotation-y={yaw} castShadow>
+          <boxGeometry args={[0.03, 0.09, 0.045]} /><M c={stone} />
+        </mesh>,
+      );
+    }
+    if (!ruined) pillars.push(<mesh key={`att${i}`} position={[x, 0.33, z]} rotation-y={yaw}><boxGeometry args={[0.03, 0.06, 0.085]} /><M c={stone} /></mesh>);
+  }
+  const ring = (y: number, h: number, sc = 1, open = false) => (
+    <mesh position={[0, y, 0]} scale={[A * sc, 1, B * sc]}>
+      <cylinderGeometry args={[1, 1, h, 40, 1, true, open ? -0.35 : 0, open ? Math.PI * 2 - 1.5 : Math.PI * 2]} />
+      <meshStandardMaterial color={shade} flatShading side={THREE.DoubleSide} />
+    </mesh>
+  );
   return (
     <group>
-      <mesh position={[0, 0.13, 0]} castShadow>
-        <cylinderGeometry args={[0.28, 0.3, 0.26, 12, 1, true]} />
-        <meshStandardMaterial color="#d6b98c" flatShading side={THREE.DoubleSide} />
+      {pillars}
+      {ring(0.1, 0.012)}{ring(0.2, 0.012)}
+      {ring(0.3, 0.014, 1, true)}
+      {/* gradins intérieurs */}
+      <mesh position={[0, 0.07, 0]} scale={[A * 0.82, 1, B * 0.82]}>
+        <cylinderGeometry args={[1, 0.7, 0.14, 32, 1, true]} />
+        <meshStandardMaterial color="#c8ad7c" flatShading side={THREE.DoubleSide} />
       </mesh>
-      <mesh position={[0, 0.01, 0]} rotation-x={-Math.PI / 2}><circleGeometry args={[0.28, 12]} /><M c="#c9a86f" /></mesh>
+      <mesh position={[0, 0.012, 0]} rotation-x={-Math.PI / 2} scale={[A * 0.58, B * 0.58, 1]}><circleGeometry args={[1, 24]} /><M c="#e2cfa3" /></mesh>
     </group>
   );
 }
-
 function HagiaSophia() {
   return (
     <group>
@@ -481,11 +540,11 @@ function Tower({ color = '#c9b48a', roof = '#3f5f4f' }: { color?: string; roof?:
 
 /** Un monument par territoire (quand il y a quelque chose d'emblématique à montrer). */
 const LANDMARKS: Record<string, { el: () => ReactNode; at?: [number, number]; s?: number }> = {
-  par: { el: () => <Eiffel />, at: [1.3, 47.7], s: 1.3 },
+  par: { el: () => <Eiffel />, s: 1.3 },
   lon: { el: () => <BigBen />, at: [0.6, 52.0], s: 1.1 },
   mos: { el: () => <Kremlin />, at: [39.5, 55.0], s: 1.3 },
   ber: { el: () => <BrandenburgGate />, at: [12.0, 53.3], s: 1.2 },
-  rom: { el: () => <Colosseum />, at: [13.3, 41.7] },
+  rom: { el: () => <Colosseum />, s: 1.2 },
   con: { el: () => <HagiaSophia />, at: [28.0, 41.0], s: 1.2 },
   vie: { el: () => <Riesenrad />, at: [15.2, 48.2], s: 1.1 },
   hol: { el: () => <Windmill />, at: [5.0, 52.8], s: 1.2 },
@@ -615,7 +674,7 @@ function Instanced({ spots, geo, color }: { spots: TreeSpot[]; geo: THREE.Buffer
     const m = new THREE.Matrix4();
     spots.forEach((s, i) => {
       const y = provinceAt(s.x, s.z) ? 0.32 : 0.256;
-      m.compose(new THREE.Vector3(s.x, y, s.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), s.r), new THREE.Vector3(s.s, s.s, s.s));
+      m.compose(new THREE.Vector3(s.x, y, s.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), s.r), new THREE.Vector3(s.s * 0.6, s.s * 0.5, s.s * 0.6));
       ref.current!.setMatrixAt(i, m);
     });
     ref.current!.instanceMatrix.needsUpdate = true;
@@ -648,9 +707,11 @@ export function Decor({ season, sparse }: { season: Season; sparse?: boolean }) 
     <group>
       {Object.entries(LANDMARKS).map(([p, l]) => {
         const [x, z] = LANDMARK_SPOTS[p];
-        return <group key={p} position={[x, LAND_H, z]} scale={l.s ?? 1}>{l.el()}</group>;
+        // vue Diplomate : décor plus petit et plus plat, pour que les diplomates ressortent
+        const k = (l.s ?? 1) * 0.6;
+        return <group key={p} position={[x, LAND_H, z]} scale={[k, k * 0.8, k]}>{l.el()}</group>;
       })}
-      {MOUNTAINS.map(([lo, la, s], i) => <At key={`m${i}`} lon={lo} lat={la} s={s} ry={i}><Mountain snow={snow} /></At>)}
+      {MOUNTAINS.map(([lo, la, s], i) => <At key={`m${i}`} lon={lo} lat={la} s={s * 0.75} ry={i}><group scale={[1, 0.6, 1]}><Mountain snow={snow} /></group></At>)}
       <Forest season={season} />
     </group>
   );

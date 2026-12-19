@@ -86,7 +86,7 @@ export function DiplomatModel({ color, walking, onSea, emote }: {
   });
   const coat = new THREE.Color(color).lerp(new THREE.Color('#1c1d22'), 0.35).getStyle();
   return (
-    <group scale={0.55}>
+    <group scale={0.72}>
       {onSea && (
         <group>
           <mesh position={[0, 0.05, 0]} scale={[0.55, 0.3, 1.15]} castShadow>
@@ -257,7 +257,7 @@ export function PalaceBuilding({ power, count, closed, onClick }: { power: Power
   useFrame(({ clock }) => { if (fountain.current) fountain.current.scale.y = 1 + Math.sin(clock.elapsedTime * 6) * 0.15; });
   const stone = '#efe6d2', trim = '#d6c9a8';
   return (
-    <group position={[x, LAND_H, z]} rotation-y={0} scale={0.68} onClick={(e) => { e.stopPropagation(); onClick?.(); }}>
+    <group position={[x, LAND_H, z]} rotation-y={0} scale={0.48} onClick={(e) => { e.stopPropagation(); onClick?.(); }}>
       {/* parvis et jardins */}
       <mesh position={[0, 0.02, 0.15]} receiveShadow><boxGeometry args={[1.7, 0.04, 1.3]} /><meshStandardMaterial color="#cfc6ae" flatShading /></mesh>
       {[-0.65, 0.65].map((hx) => (

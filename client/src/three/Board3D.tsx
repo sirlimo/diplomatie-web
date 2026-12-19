@@ -3,7 +3,7 @@ import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { Html, OrbitControls, QuadraticBezierLine, Line } from '@react-three/drei';
 import * as THREE from 'three';
 import {
-  PROV, PROVINCES, POWER_INFO, provOf,
+  HOME_CENTERS, PROV, PROVINCES, POWER_INFO, provOf,
   POWERS, type Avatar, type GameState, type Order, type OrderResult, type PalaceConfig, type PalaceItem, type PhaseRecord, type Pigeon,
   type Power, type Season, type Unit,
 } from '@diplo/shared';
@@ -158,7 +158,7 @@ function Scene({ state, arrows, highlights, selected, focus, unitMenu, onProvinc
       <SupplyCenters state={shownState} markers={mode !== 'diplomat'} />
       <Decor season={shownState.season} sparse={mode !== 'diplomat'} />
       {mode === 'diplomat' ? <Labels small /> : <MapLabels />}
-      <UnitScale.Provider value={mode === 'diplomat' ? 1 : 1.6}>
+      <UnitScale.Provider value={mode === 'diplomat' ? 0.6 : 1.6}>
       {anim
         ? <AnimatedUnits key={anim.key} record={anim.record} after={state} onDone={onAnimDone} onProvinceClick={onProvinceClick} />
         : <Units units={state.units} dislodged={state.dislodged.map((d) => d.unit)} selected={selected} onProvinceClick={onProvinceClick} />}
@@ -299,7 +299,7 @@ function CenterFlag({ prov, owner }: { prov: string; owner?: Power }) {
   });
   const [x, z] = layoutOf(prov).flag;
   return (
-    <group position={[x, heightOf(prov), z]}>
+    <group position={[x, heightOf(prov), z]} scale={0.6}>
       <mesh position={[0, 0.06, 0]} castShadow>
         <cylinderGeometry args={[0.16, 0.2, 0.12, 6]} />
         <meshStandardMaterial color="#d9cfb4" flatShading />
@@ -316,16 +316,17 @@ function CenterFlag({ prov, owner }: { prov: string; owner?: Power }) {
   );
 }
 
-const STAR = (() => {
-  const sh = new THREE.Shape();
-  for (let i = 0; i < 10; i++) {
-    const r = i % 2 ? 0.42 : 1, a = Math.PI / 2 + (i * Math.PI) / 5;
-    if (i) sh.lineTo(Math.cos(a) * r, Math.sin(a) * r); else sh.moveTo(Math.cos(a) * r, Math.sin(a) * r);
-  }
-  return new THREE.ExtrudeGeometry(sh, { depth: 0.25, bevelEnabled: false });
-})();
+const HOME_SC = new Set(Object.values(HOME_CENTERS).flat());
+const markerGeo = (square: boolean, r: number) => square
+  ? new THREE.BoxGeometry(r * 1.8, 0.04, r * 1.8)
+  : new THREE.CylinderGeometry(r, r, 0.04, 32);
+const MARKER_GEO = {
+  square: { out: markerGeo(true, 0.3), in: markerGeo(true, 0.21) },
+  round: { out: markerGeo(false, 0.3), in: markerGeo(false, 0.21) },
+};
 
-/** Vue Ordres : une grande étoile à plat marque chaque centre, aux couleurs du propriétaire (crème si neutre). */
+/** Vue Ordres : un carré marque les centres de départ, un rond les autres, aux couleurs du propriétaire (crème si neutre),
+ *  avec un épais contour noir. */
 function CenterMarker({ prov, owner }: { prov: string; owner?: Power }) {
   const g = useRef<THREE.Group>(null);
   const changed = useRef(0);
@@ -338,12 +339,13 @@ function CenterMarker({ prov, owner }: { prov: string; owner?: Power }) {
   });
   const [x, z] = layoutOf(prov).flag;
   const color = owner ? POWER_INFO[owner].color : '#f6efdc';
+  const geo = HOME_SC.has(prov) ? MARKER_GEO.square : MARKER_GEO.round;
   return (
     <group ref={g} position={[x, heightOf(prov) + 0.01, z]}>
-      <mesh geometry={STAR} rotation-x={-Math.PI / 2} scale={[0.36, 0.36, 0.12]} raycast={noRay}>
-        <meshBasicMaterial color="#17120a" />
+      <mesh geometry={geo.out} position={[0, 0.02, 0]} raycast={noRay}>
+        <meshBasicMaterial color="#0d0a06" />
       </mesh>
-      <mesh geometry={STAR} rotation-x={-Math.PI / 2} position={[0, 0.02, 0]} scale={[0.27, 0.27, 0.12]} raycast={noRay}>
+      <mesh geometry={geo.in} position={[0, 0.045, 0]} raycast={noRay}>
         <meshBasicMaterial color={color} toneMapped={false} />
       </mesh>
     </group>
