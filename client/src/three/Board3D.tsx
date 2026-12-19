@@ -15,6 +15,7 @@ import { LAND_H, MAP, SEA_H, heightOf, posOf, type Ring } from '../mapGeo';
 import { Decor } from './Decor';
 import { ArmyModel, ClothFlag, FleetModel, SteamshipModel, TankModel, idleAnim, type UnitAnim } from './UnitModels';
 import { Weather } from './Weather';
+import { buildScenes, type SeqScene } from './sequence';
 
 export interface ArrowSpec {
   order: Order;
@@ -49,6 +50,8 @@ export interface BoardProps {
   onExitPalace?: () => void;
   /** Mise en avant : les cases hors de `highlights` (et de la sélection) sont grisées. */
   focus?: boolean;
+  /** Scène en cours de la résolution en séquence (sous-titre), null à la fin. */
+  onAnimScene?: (s: { i: number; n: number; scene: SeqScene } | null) => void;
   /** Unités (emplacements) qui attendent encore un ordre : halo animé. */
   pending?: string[];
   /** Fenêtre affichée au-dessus d'une unité (menu d'ordres). */
@@ -134,8 +137,9 @@ function Inside(props: BoardProps) {
   );
 }
 
-function Scene({ state, arrows, highlights, selected, focus, unitMenu, pending, onProvinceClick, onProvinceRightClick, onHover, anim, onAnimDone, mode, avatars, mySid, closed, pigeons, palaceCounts, onPalaceClick }: BoardProps) {
+function Scene({ state, arrows, highlights, selected, focus, unitMenu, pending, cinematic, onAnimScene, onProvinceClick, onProvinceRightClick, onHover, anim, onAnimDone, mode, avatars, mySid, closed, pigeons, palaceCounts, onPalaceClick }: BoardProps) {
   const hl = useMemo(() => new Set(highlights), [highlights]);
+  const [seq, setSeq] = useState<{ key: number; i: number; scenes: SeqScene[] } | null>(null);
   const pendingSet = useMemo(() => (mode === 'diplomat' ? undefined : new Set(pending ?? [])), [pending, mode]);
   const [hover, setHover] = useState<string | null>(null);
   const shownState = anim ? anim.record.state : state;
@@ -163,10 +167,14 @@ function Scene({ state, arrows, highlights, selected, focus, unitMenu, pending, 
       {mode === 'diplomat' ? <Labels small /> : <MapLabels />}
       <UnitScale.Provider value={mode === 'diplomat' ? 0.6 : 1.15}>
       {anim
-        ? <AnimatedUnits key={anim.key} record={anim.record} after={state} onDone={onAnimDone} onProvinceClick={onProvinceClick} />
+        ? <AnimatedUnits key={anim.key} record={anim.record} after={state} onDone={onAnimDone} onProvinceClick={onProvinceClick}
+            sequence={!cinematic} onScene={(i, sc) => { setSeq({ key: anim.key, i, scenes: sc }); onAnimScene?.(sc[i] ? { i, n: sc.length, scene: sc[i] } : null); }} />
         : <Units units={state.units} dislodged={state.dislodged.map((d) => d.unit)} selected={selected} pending={pendingSet} onProvinceClick={onProvinceClick} />}
       </UnitScale.Provider>
-      {(anim ? anim.record.orders.map((o) => ({ order: o.order, power: o.power, result: o.result, unitType: o.unitType })) : arrows).map((a, i) => <OrderArrow key={i} spec={a} />)}
+      {(anim
+        ? (seq && seq.key === anim.key && !cinematic ? seq.scenes[seq.i]?.orders ?? [] : cinematic ? anim.record.orders : [])
+          .map((o) => ({ order: o.order, power: o.power, result: o.result, unitType: o.unitType }))
+        : arrows).map((a, i) => <OrderArrow key={i} spec={a} />)}
       {unitMenu && mode !== 'diplomat' && !anim && (() => {
         const [x, y, z] = unitPos(unitMenu.type, unitMenu.loc);
         return (
@@ -539,13 +547,6 @@ function UnitMesh({ unit, dislodged, selected, anim }: { unit: Unit; dislodged?:
   return (
     <group scale={k}>
       {unit.type === 'A' ? <TankModel color={color} anim={anim} /> : <SteamshipModel color={color} anim={anim} />}
-      {k > 1 && (
-        // vue Ordres : un socle aux couleurs de la puissance, lisible même de très loin
-        <group position={[0, 0.015, 0]} rotation-x={-Math.PI / 2}>
-          <mesh renderOrder={3}><circleGeometry args={[0.4, 28]} /><meshBasicMaterial color={color} transparent opacity={0.92} depthWrite={false} /></mesh>
-          <mesh renderOrder={3} position={[0, 0, 0.001]}><ringGeometry args={[0.4, 0.47, 28]} /><meshBasicMaterial color="#14110c" transparent opacity={0.85} depthWrite={false} /></mesh>
-        </group>
-      )}
       {selected && (
         <mesh rotation-x={-Math.PI / 2} position={[0, 0.02, 0]}>
           <ringGeometry args={[0.42, 0.52, 24]} />
@@ -631,15 +632,41 @@ type AnimKind = 'stay' | 'move' | 'bounce' | 'dislodged' | 'build' | 'disband';
 interface AnimItem {
   unit: Unit; from: THREE.Vector3; to: THREE.Vector3; kind: AnimKind;
   heading: number; // direction du déplacement
+  scene: number; // scène de la séquence (-1 : aucune)
   fire?: THREE.Vector3; // cible d'un tir (attaque ou soutien)
   anim: React.MutableRefObject<UnitAnim>;
 }
 
 /** Rejoue la résolution d'une phase : les chars roulent et tirent, les navires fument, les délogés reculent. */
-function AnimatedUnits({ record, onDone, onProvinceClick }: { record: PhaseRecord; after: GameState; onDone?: () => void; onProvinceClick?: (p: string) => void }) {
+const SCENE_MS = 2800;
+const sceneCenter = (p: string): [number, number] => { const [x, , z] = anchor(p); return [x, z]; };
+
+function AnimatedUnits({ record, onDone, onProvinceClick, sequence, onScene }: {
+  record: PhaseRecord; after: GameState; onDone?: () => void; onProvinceClick?: (p: string) => void;
+  /** Résolution jouée scène par scène, caméra en survol. */
+  sequence?: boolean; onScene?: (i: number, scenes: SeqScene[]) => void;
+}) {
   const start = useRef<number | null>(null);
   const refs = useRef<(THREE.Group | null)[]>([]);
   const done = useRef(false);
+  const scenes = useMemo(() => (sequence ? buildScenes(record, sceneCenter) : []), [record, sequence]);
+  const { camera, controls } = useThree() as unknown as { camera: THREE.Camera; controls: { target: THREE.Vector3; update: () => void } | null };
+  const saved = useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
+  const lastScene = useRef(-2);
+  useEffect(() => {
+    if (!sequence || !controls) return;
+    saved.current = { pos: camera.position.clone(), target: controls.target.clone() };
+    return () => {
+      if (saved.current) { camera.position.copy(saved.current.pos); controls.target.copy(saved.current.target); controls.update(); }
+    };
+  }, [sequence, camera, controls]);
+  const shots = useMemo(() => scenes.map((sc) => {
+    const pts = sc.provs.map(sceneCenter);
+    const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length, cz = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+    const spread = Math.max(...pts.map((p) => Math.hypot(p[0] - cx, p[1] - cz)));
+    const h = Math.min(26, Math.max(9, 7 + spread * 3.2));
+    return { target: new THREE.Vector3(cx, 0, cz), pos: new THREE.Vector3(cx, h, cz + h * 0.42) };
+  }), [scenes]);
 
   const items = useMemo(() => {
     const st = record.state;
@@ -650,6 +677,7 @@ function AnimatedUnits({ record, onDone, onProvinceClick }: { record: PhaseRecor
       unit, from, to, kind, fire,
       heading: from.distanceTo(to) > 0.01 ? Math.atan2(to.x - from.x, to.z - from.z) : restYaw(unit),
       anim: { current: idleAnim() },
+      scene: -1,
     });
     const base = st.phase === 'R' ? st.dislodged.map((d) => d.unit) : st.units;
     for (const u of base) {
@@ -680,16 +708,36 @@ function AnimatedUnits({ record, onDone, onProvinceClick }: { record: PhaseRecor
         list.push(mk(u, p, p, 'build'));
       }
     }
+    // scène de chaque unité : celle de son ordre (ou de la case qu'elle défend)
+    if (sequence) {
+      list.forEach((it) => {
+        const loc = provOf(it.unit.loc);
+        it.scene = scenes.findIndex((sc) => sc.orders.some((o) => 'loc' in o.order && provOf(o.order.loc) === loc && o.power === it.unit.power));
+      });
+    }
     return list;
-  }, [record]);
+  }, [record, scenes, sequence]);
 
-  useFrame(({ clock }) => {
+  useFrame(({ clock }, dt) => {
     const now = clock.elapsedTime * 1000;
     if (start.current === null) start.current = now;
-    const t = Math.min(1, (now - start.current) / ANIM_MS);
+    const elapsed = now - start.current;
+    const total = sequence ? Math.max(1, scenes.length) * SCENE_MS + 400 : ANIM_MS;
+    const gt = Math.min(1, elapsed / total);
+    const cur = sequence ? Math.min(scenes.length - 1, Math.floor(elapsed / SCENE_MS)) : -1;
+    if (sequence && cur !== lastScene.current) { lastScene.current = cur; onScene?.(cur, scenes); }
+    // caméra : survol de la scène en cours
+    if (sequence && controls && shots[cur]) {
+      const k = 1 - Math.exp(-dt * 3.5);
+      camera.position.lerp(shots[cur].pos, k);
+      controls.target.lerp(shots[cur].target, k);
+      controls.update();
+    }
     items.forEach((it, i) => {
       const g = refs.current[i];
       if (!g) return;
+      const t = !sequence ? gt : it.scene < 0 ? 1 : Math.min(1, Math.max(0, (elapsed - it.scene * SCENE_MS - 250) / (SCENE_MS - 250)));
+      if (sequence && it.scene >= 0 && elapsed < it.scene * SCENE_MS) { it.anim.current.fireAt = -1; }
       const a = it.anim.current;
       const m = Math.min(1, Math.max(0, (t - 0.2) / 0.48)); // phase de déplacement
       g.scale.setScalar(1);
@@ -732,7 +780,7 @@ function AnimatedUnits({ record, onDone, onProvinceClick }: { record: PhaseRecor
       }
       if (it.kind === 'build') g.scale.setScalar(Math.max(0.001, ease(Math.min(1, Math.max(0, (t - 0.2) / 0.5)))));
     });
-    if (t >= 1 && !done.current) { done.current = true; onDone?.(); }
+    if (gt >= 1 && !done.current) { done.current = true; onDone?.(); }
   });
 
   return (

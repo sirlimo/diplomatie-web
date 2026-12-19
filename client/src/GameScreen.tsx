@@ -5,6 +5,7 @@ import {
 } from '@diplo/shared';
 import { call, socket, type GameView, type Me } from './api';
 import { Board3D, type ArrowSpec } from './three/Board3D';
+import type { SeqScene } from './three/sequence';
 import { canConvoyUnit, clickProvince, emptyEditor, highlights, setOrder, type Editor } from './orderEditor';
 import { HistoryTab, JournalTab, OrdersTab, PowersTab, SeatPicker } from './panels/OrderPanels';
 import { DiplomacyPanel } from './panels/DiplomacyPanel';
@@ -20,6 +21,7 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
   const [game, setGame] = useState<GameView | null>(null);
   const [err, setErr] = useState('');
   const [anim, setAnim] = useState<{ record: PhaseRecord; key: number } | null>(null);
+  const [animScene, setAnimScene] = useState<{ i: number; n: number; scene: SeqScene } | null>(null);
   const [draft, setDraft] = useState<Order[]>([]);
   const [editor, setEditor] = useState<Editor>(emptyEditor);
   const [hover, setHover] = useState<string | null>(null);
@@ -287,6 +289,7 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
     if (next) { setAnim({ record: next, key: Date.now() }); return; }
     animBusy.current = false;
     setAnim(null);
+    setAnimScene(null);
   };
 
   const replayRecord = replay !== null ? game.history[replay] : null;
@@ -338,6 +341,7 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
           onHover={setHover}
           anim={anim}
           onAnimDone={onAnimDone}
+          onAnimScene={setAnimScene}
           mode={effMode}
           cinematic={cinema !== null}
           avatars={presence.avatars}
@@ -370,7 +374,20 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
         {my ? <div className="chip power" style={{ ['--c' as string]: POWER_INFO[my].color }}><span className="dot" />{POWER_INFO[my].name}</div> : <div className="chip">👁 Spectateur</div>}
       </header>
 
-      {anim && <div className="resolving">{cinema !== null ? '🎬 ' : '⚔️ '}{phaseLabel(anim.record.state)}</div>}
+      {anim && <div className="resolving">{cinema !== null ? '🎬 ' : '⚔️ '}{phaseLabel(anim.record.state)}{animScene && cinema === null ? ` · ${animScene.i + 1}/${animScene.n}` : ''}</div>}
+      {anim && cinema === null && (
+        <div className="seq-caption">
+          {animScene ? (
+            <>
+              <strong>{animScene.scene.title}</strong>
+              {animScene.scene.lines.map((l, i) => (
+                <span key={i} className={l.ok ? 'ok' : 'ko'}><i style={{ background: POWER_INFO[l.power].color }} />{l.text}</span>
+              ))}
+            </>
+          ) : <strong>Rien ne bouge ce tour-ci.</strong>}
+          <button className="btn ghost" onClick={() => { setAnimScene(null); onAnimDone(); }}>Passer ⏭</button>
+        </div>
+      )}
       {cinema !== null && <button className="btn ghost cinema-stop" onClick={() => { setCinema(null); setAnim(null); animBusy.current = false; animQueue.current = []; }}>Arrêter le replay</button>}
       {hover && effMode === 'orders' && (
         <div className="hover-tip">{PROV[hover].name}{PROV[hover].sc ? ' ★' : ''}{state.centers[hover] ? ` · ${POWER_INFO[state.centers[hover]].name}` : ''}</div>
