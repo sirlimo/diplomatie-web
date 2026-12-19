@@ -49,6 +49,8 @@ export interface BoardProps {
   onExitPalace?: () => void;
   /** Mise en avant : les cases hors de `highlights` (et de la sélection) sont grisées. */
   focus?: boolean;
+  /** Unités (emplacements) qui attendent encore un ordre : halo animé. */
+  pending?: string[];
   /** Fenêtre affichée au-dessus d'une unité (menu d'ordres). */
   unitMenu?: { loc: string; type: 'A' | 'F'; node: React.ReactNode };
 }
@@ -132,8 +134,9 @@ function Inside(props: BoardProps) {
   );
 }
 
-function Scene({ state, arrows, highlights, selected, focus, unitMenu, onProvinceClick, onProvinceRightClick, onHover, anim, onAnimDone, mode, avatars, mySid, closed, pigeons, palaceCounts, onPalaceClick }: BoardProps) {
+function Scene({ state, arrows, highlights, selected, focus, unitMenu, pending, onProvinceClick, onProvinceRightClick, onHover, anim, onAnimDone, mode, avatars, mySid, closed, pigeons, palaceCounts, onPalaceClick }: BoardProps) {
   const hl = useMemo(() => new Set(highlights), [highlights]);
+  const pendingSet = useMemo(() => (mode === 'diplomat' ? undefined : new Set(pending ?? [])), [pending, mode]);
   const [hover, setHover] = useState<string | null>(null);
   const shownState = anim ? anim.record.state : state;
   return (
@@ -158,10 +161,10 @@ function Scene({ state, arrows, highlights, selected, focus, unitMenu, onProvinc
       <SupplyCenters state={shownState} markers={mode !== 'diplomat'} />
       <Decor season={shownState.season} sparse={mode !== 'diplomat'} />
       {mode === 'diplomat' ? <Labels small /> : <MapLabels />}
-      <UnitScale.Provider value={mode === 'diplomat' ? 0.6 : 1.6}>
+      <UnitScale.Provider value={mode === 'diplomat' ? 0.6 : 1.15}>
       {anim
         ? <AnimatedUnits key={anim.key} record={anim.record} after={state} onDone={onAnimDone} onProvinceClick={onProvinceClick} />
-        : <Units units={state.units} dislodged={state.dislodged.map((d) => d.unit)} selected={selected} onProvinceClick={onProvinceClick} />}
+        : <Units units={state.units} dislodged={state.dislodged.map((d) => d.unit)} selected={selected} pending={pendingSet} onProvinceClick={onProvinceClick} />}
       </UnitScale.Provider>
       {(anim ? anim.record.orders.map((o) => ({ order: o.order, power: o.power, result: o.result, unitType: o.unitType })) : arrows).map((a, i) => <OrderArrow key={i} spec={a} />)}
       {unitMenu && mode !== 'diplomat' && !anim && (() => {
@@ -440,6 +443,17 @@ function makeMapLabel(spot: LabelSpot, sea: boolean): { tex: THREE.CanvasTexture
 }
 
 /** Noms posés à plat sur la carte des ordres, inclinés selon la forme de chaque territoire. */
+/** Abréviations (3 lettres) affichées quand on est très dézoomé. */
+const ABBR_FIX: Record<string, string> = { naf: 'AFN', nao: 'ATN', mao: 'ATM', lvp: 'LVP', nth: 'MNO', nwg: 'MNV', tys: 'TYH' };
+const ABBR_STOP = new Set(['mer', 'golfe', 'baie', 'de', 'du', 'des', 'la', 'le']);
+function abbrOf(id: string, name: string): string {
+  if (ABBR_FIX[id]) return ABBR_FIX[id];
+  const words = name.split(/[\s-]+/).map((w) => w.replace(/^d['’]/i, '')).filter((w) => w && !ABBR_STOP.has(w.toLowerCase()));
+  return (words.length >= 2 ? words[0][0] + words[1].slice(0, 2) : words[0].slice(0, 3)).toUpperCase();
+}
+/** Hauteur de caméra au-delà de laquelle on passe aux abréviations. */
+const ABBR_Y = 46;
+
 function MapLabels() {
   const [fontsReady, setReady] = useState(false);
   useEffect(() => {
@@ -458,27 +472,50 @@ function MapLabels() {
       // la place réservée suppose une largeur estimée : on ajuste la police réelle à cette largeur
       const est = Math.max(...spot.lines.map((l) => textEm(l, sea))) + 0.5;
       const k = spot.size * Math.min(1, est / w);
-      return { id: p.id, tex, w: w * k, h: h * k, spot, y: heightOf(p.id) + 0.025 };
+      // abréviation : même place, taille bornée par la largeur du nom complet
+      const ab = abbrOf(p.id, p.name);
+      const short = makeMapLabel({ ...spot, lines: [ab] }, sea);
+      const fullW = (est - 0.5) * spot.size;
+      const ka = Math.min(0.62, Math.max(0.3, fullW / textEm(ab, sea))) ;
+      return { id: p.id, tex, w: w * k, h: h * k, spot, y: heightOf(p.id) + 0.025, short: { tex: short.tex, w: short.w * ka, h: short.h * ka } };
     });
   }, [fontsReady]);
-  useEffect(() => () => items.forEach((i) => i.tex.dispose()), [items]);
-  // de loin, les noms grossissent un peu pour rester lisibles
+  useEffect(() => () => items.forEach((i) => { i.tex.dispose(); i.short.tex.dispose(); }), [items]);
+  // de loin, les noms grossissent un peu pour rester lisibles, puis passent aux abréviations
+  const full = useRef<THREE.Group>(null);
+  const abbr = useRef<THREE.Group>(null);
   const refs = useRef<(THREE.Mesh | null)[]>([]);
   const lastK = useRef(0);
   useFrame(({ camera }) => {
-    const k = Math.min(2.4, Math.max(1, camera.position.y / 26) ** 0.95);
+    const far = camera.position.y > ABBR_Y;
+    if (full.current) full.current.visible = !far;
+    if (abbr.current) {
+      abbr.current.visible = far;
+      if (far) { const ka = Math.min(1.5, camera.position.y / ABBR_Y); abbr.current.children.forEach((m) => m.scale.setScalar(ka)); }
+    }
+    const k = Math.min(1.8, Math.max(1, camera.position.y / 26) ** 0.95);
     if (Math.abs(k - lastK.current) < 0.01) return;
     lastK.current = k;
     for (const m of refs.current) m?.scale.setScalar(k);
   });
   return (
     <group>
-      {items.map((l, i) => (
-        <mesh key={l.id} ref={(m) => { refs.current[i] = m; if (m && lastK.current) m.scale.setScalar(lastK.current); }} position={[l.spot.x, l.y, l.spot.z]} rotation={[-Math.PI / 2, 0, l.spot.angle]} renderOrder={4} raycast={noRay}>
-          <planeGeometry args={[l.w, l.h]} />
-          <meshBasicMaterial map={l.tex} transparent depthWrite={false} polygonOffset polygonOffsetFactor={-2} toneMapped={false} />
-        </mesh>
-      ))}
+      <group ref={full}>
+        {items.map((l, i) => (
+          <mesh key={l.id} ref={(m) => { refs.current[i] = m; if (m && lastK.current) m.scale.setScalar(lastK.current); }} position={[l.spot.x, l.y, l.spot.z]} rotation={[-Math.PI / 2, 0, l.spot.angle]} renderOrder={4} raycast={noRay}>
+            <planeGeometry args={[l.w, l.h]} />
+            <meshBasicMaterial map={l.tex} transparent depthWrite={false} polygonOffset polygonOffsetFactor={-2} toneMapped={false} />
+          </mesh>
+        ))}
+      </group>
+      <group ref={abbr} visible={false}>
+        {items.map((l) => (
+          <mesh key={l.id} position={[l.spot.x, l.y + 0.01, l.spot.z]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={4} raycast={noRay}>
+            <planeGeometry args={[l.short.w, l.short.h]} />
+            <meshBasicMaterial map={l.short.tex} transparent depthWrite={false} polygonOffset polygonOffsetFactor={-2} toneMapped={false} />
+          </mesh>
+        ))}
+      </group>
     </group>
   );
 }
@@ -505,8 +542,8 @@ function UnitMesh({ unit, dislodged, selected, anim }: { unit: Unit; dislodged?:
       {k > 1 && (
         // vue Ordres : un socle aux couleurs de la puissance, lisible même de très loin
         <group position={[0, 0.015, 0]} rotation-x={-Math.PI / 2}>
-          <mesh renderOrder={3}><circleGeometry args={[0.44, 28]} /><meshBasicMaterial color={color} transparent opacity={0.92} depthWrite={false} /></mesh>
-          <mesh renderOrder={3} position={[0, 0, 0.001]}><ringGeometry args={[0.44, 0.5, 28]} /><meshBasicMaterial color="#14110c" transparent opacity={0.85} depthWrite={false} /></mesh>
+          <mesh renderOrder={3}><circleGeometry args={[0.4, 28]} /><meshBasicMaterial color={color} transparent opacity={0.92} depthWrite={false} /></mesh>
+          <mesh renderOrder={3} position={[0, 0, 0.001]}><ringGeometry args={[0.4, 0.47, 28]} /><meshBasicMaterial color="#14110c" transparent opacity={0.85} depthWrite={false} /></mesh>
         </group>
       )}
       {selected && (
@@ -536,12 +573,42 @@ function restYaw(u: Unit): number {
   return 0.35;
 }
 
-function Units({ units, dislodged, selected, onProvinceClick }: { units: Unit[]; dislodged: Unit[]; selected?: string; onProvinceClick?: (p: string) => void }) {
+/** Halo animé au-dessus d'une unité qui attend encore un ordre : un faisceau qui monte et un losange qui flotte. */
+function PendingHalo() {
+  const beam = useRef<THREE.Mesh>(null);
+  const gem = useRef<THREE.Mesh>(null);
+  const ring = useRef<THREE.Mesh>(null);
+  const phase = useMemo(() => Math.random() * 6, []);
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime + phase;
+    const p = (t * 0.8) % 1; // anneau qui s'élargit et s'efface
+    if (ring.current) { ring.current.scale.setScalar(0.6 + p * 0.7); (ring.current.material as THREE.MeshBasicMaterial).opacity = 0.8 * (1 - p); }
+    if (beam.current) (beam.current.material as THREE.MeshBasicMaterial).opacity = 0.22 + Math.sin(t * 3) * 0.1;
+    if (gem.current) { gem.current.position.y = 1.05 + Math.sin(t * 2.6) * 0.08; gem.current.rotation.y = t * 1.5; }
+  });
+  return (
+    <group>
+      <mesh ref={ring} position={[0, 0.06, 0]} rotation-x={-Math.PI / 2} raycast={noRay} renderOrder={6}>
+        <ringGeometry args={[0.5, 0.58, 32]} /><meshBasicMaterial color="#ffd95a" transparent depthWrite={false} toneMapped={false} />
+      </mesh>
+      <mesh ref={beam} position={[0, 0.55, 0]} raycast={noRay} renderOrder={6}>
+        <cylinderGeometry args={[0.05, 0.22, 0.9, 16, 1, true]} />
+        <meshBasicMaterial color="#ffe38a" transparent depthWrite={false} side={THREE.DoubleSide} blending={THREE.AdditiveBlending} toneMapped={false} />
+      </mesh>
+      <mesh ref={gem} position={[0, 1.05, 0]} raycast={noRay}>
+        <octahedronGeometry args={[0.1, 0]} /><meshBasicMaterial color="#ffcf3a" toneMapped={false} />
+      </mesh>
+    </group>
+  );
+}
+
+function Units({ units, dislodged, selected, pending, onProvinceClick }: { units: Unit[]; dislodged: Unit[]; selected?: string; pending?: Set<string>; onProvinceClick?: (p: string) => void }) {
   return (
     <group>
       {units.map((u) => (
-        <group key={`${u.power}-${u.loc}`} position={unitPos(u.type, u.loc)} rotation-y={restYaw(u)} onClick={(e) => { e.stopPropagation(); onProvinceClick?.(provOf(u.loc)); }}>
-          <UnitMesh unit={u} selected={selected === u.loc} />
+        <group key={`${u.power}-${u.loc}`} position={unitPos(u.type, u.loc)} onClick={(e) => { e.stopPropagation(); onProvinceClick?.(provOf(u.loc)); }}>
+          <group rotation-y={restYaw(u)}><UnitMesh unit={u} selected={selected === u.loc} /></group>
+          {pending?.has(u.loc) && selected !== u.loc && <PendingHalo />}
         </group>
       ))}
       {dislodged.map((u) => {
@@ -549,6 +616,7 @@ function Units({ units, dislodged, selected, onProvinceClick }: { units: Unit[];
         return (
           <group key={`d-${u.loc}`} position={[x + 0.5, y, z - 0.4]} scale={0.8} onClick={(e) => { e.stopPropagation(); onProvinceClick?.(provOf(u.loc)); }}>
             <UnitMesh unit={u} dislodged selected={selected === u.loc} />
+            {pending?.has(u.loc) && selected !== u.loc && <PendingHalo />}
           </group>
         );
       })}

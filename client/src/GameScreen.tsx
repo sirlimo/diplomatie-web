@@ -224,6 +224,14 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
     : editor.mode === 'support'
       ? (editor.supTarget ? `Soutien à ${PROV[editor.supTarget].name} : clique où elle va, ou l'unité elle-même pour la soutenir sur place.` : 'Clique l\'unité à soutenir.')
       : (editor.supTarget ? 'Clique la côte où débarquer l\'armée.' : 'Clique l\'armée à transporter.');
+  // unités à qui il manque encore un ordre (halo animé sur la carte)
+  const pending = canOrder && my && !isReady && replay === null
+    ? state.phase === 'M'
+      ? state.units.filter((u) => u.power === my && !draft.some((o) => o.type !== 'W' && provOf(o.loc) === provOf(u.loc))).map((u) => u.loc)
+      : state.phase === 'R'
+        ? state.dislodged.filter((d) => d.unit.power === my && !draft.some((o) => o.type !== 'W' && provOf(o.loc) === provOf(d.unit.loc))).map((d) => d.unit.loc)
+        : []
+    : [];
   const holdNow = () => { if (selUnit) { push(setOrder(draft, { type: 'H', loc: selUnit.loc })); setEditor(emptyEditor); } };
   const unitMenu = effMode === 'orders' && canOrder && selUnit ? {
     loc: selUnit.loc, type: selUnit.type,
@@ -324,6 +332,7 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
           selected={effMode === 'orders' ? editor.sel : undefined}
           focus={effMode === 'orders' && canOrder && !!editor.sel && (state.phase === 'M' || state.phase === 'R')}
           unitMenu={unitMenu}
+          pending={pending}
           onProvinceClick={onClick}
           onProvinceRightClick={onRightClick}
           onHover={setHover}
