@@ -116,9 +116,9 @@ export function fleetPos(loc: string): [number, number, number] {
 /** Capitale de chaque puissance (emplacement du palais des congrès). */
 export const CAPITAL: Record<Power, string> = { AUS: 'vie', ENG: 'lon', FRA: 'par', GER: 'ber', ITA: 'rom', RUS: 'mos', TUR: 'con' };
 export const PALACE_XZ: Record<Power, [number, number]> = {
-  // coordonnées monde, à ~1 case de la capitale pour ne pas chevaucher le pion ni le drapeau
-  AUS: [3.03, 3.13], ENG: [-7.25, -2.35], FRA: [-6.59, 2.6], GER: [1.52, -3.38],
-  ITA: [0.46, 6.9], RUS: [15.77, -6.26], TUR: [8.68, 8.74],
+  // coordonnées monde, dans la case de la capitale, à ~1 case du pion pour ne pas le chevaucher
+  AUS: [3.12, 2.95], ENG: [-8.76, -1.55], FRA: [-6.95, 2.25], GER: [1.62, -2.8],
+  ITA: [0.11, 7.25], RUS: [16.86, -4.85], TUR: [9.77, 9.45],
 };
 
 /** Puissance à qui « appartient » un territoire pour les espaces fermables :

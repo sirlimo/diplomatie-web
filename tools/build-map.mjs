@@ -1,8 +1,9 @@
 // Génère la géométrie low poly des 75 territoires à partir du trait de côte Natural Earth (domaine public).
-// Usage : node tools/build-map.mjs <ne_50m_land.geojson> <sortie.json> [debug-grid.json]
+// Usage : npx tsx tools/build-map.mjs <ne_50m_land.geojson> <sortie.json> [debug-grid.json]
 // Chaque territoire est défini par des « graines » (lon, lat) ; les cellules terrestres (ou maritimes)
 // sont attribuées à la graine la plus proche *en restant sur terre* (ou en mer), ce qui respecte les côtes.
 import fs from 'node:fs';
+import { ARMY_ADJ, FLEET_ADJ, provOf } from '../shared/src/map.ts';
 import { contours } from 'd3-contour';
 
 const [, , landPath, outPath, debugPath] = process.argv;
@@ -15,23 +16,23 @@ const proj = (lon, lat) => [+((lon - 12) * KX).toFixed(3), +(lat - 50).toFixed(3
 // Graines : première = position de l'unité / du nom
 const LAND = {
   cly: [[-4.6, 56.9], [-5.3, 58.0], [-4.2, 55.6]],
-  edi: [[-2.9, 56.4], [-2.6, 57.4], [-2.3, 55.6]],
-  lvp: [[-2.8, 53.8], [-3.0, 54.7]],
+  edi: [[-2.9, 56.4], [-2.6, 57.4], [-2.3, 55.6], [-3.4, 58.4]],
+  lvp: [[-2.8, 53.8], [-3.0, 54.7], [-5.0, 55.0]],
   yor: [[-1.3, 54.0], [-0.6, 53.4]],
   wal: [[-3.7, 52.3], [-4.5, 51.8], [-4.8, 50.5]],
   lon: [[-0.3, 51.6], [0.9, 52.4], [-1.5, 51.1]],
   bre: [[-3.2, 48.2], [-1.2, 48.0]],
   pic: [[2.0, 50.0], [1.0, 49.6]],
   par: [[2.2, 48.3], [1.0, 47.2]],
-  bur: [[4.8, 47.2], [5.6, 48.8], [3.5, 46.0]],
+  bur: [[4.8, 47.2], [5.6, 48.8], [3.5, 46.0], [4.3, 49.4]],
   gas: [[-0.3, 44.4], [1.5, 45.6], [0.5, 43.3]],
-  mar: [[5.2, 43.9], [3.2, 43.6], [6.3, 45.0]],
+  mar: [[5.2, 43.9], [3.2, 43.6], [6.3, 45.0], [2.7, 42.7]],
   bel: [[4.6, 50.6]],
   hol: [[5.6, 52.3]],
   ruh: [[7.3, 50.9], [8.2, 49.6]],
   kie: [[9.6, 53.6], [8.0, 53.0], [9.5, 54.6]],
   ber: [[13.2, 52.8], [12.0, 53.8]],
-  mun: [[11.2, 48.6], [9.4, 49.8], [8.6, 48.2]],
+  mun: [[11.2, 48.6], [9.4, 49.8], [8.6, 48.2], [12.8, 50.8], [13.8, 51.1]],
   sil: [[16.6, 51.0]],
   pru: [[20.5, 54.1], [17.5, 54.0]],
   den: [[9.3, 56.1], [11.9, 55.5], [10.3, 55.3]],
@@ -39,34 +40,34 @@ const LAND = {
   nwy: [[9.0, 61.0], [13.5, 65.8], [21.0, 69.6], [6.5, 59.0], [26.5, 70.3]],
   fin: [[26.0, 62.6], [26.0, 66.8], [23.0, 61.0]],
   stp: [[31.0, 60.8], [35.0, 64.5], [41.0, 66.0], [46.0, 63.5], [34.0, 68.0]],
-  mos: [[37.6, 55.6], [45.0, 57.5], [44.5, 52.5], [33.0, 54.5]],
-  lvn: [[25.0, 57.0], [27.5, 55.2], [23.0, 56.5]],
+  mos: [[37.6, 55.6], [45.0, 57.5], [44.5, 52.5], [33.0, 54.5], [28.5, 53.9], [25.0, 52.8]],
+  lvn: [[25.0, 57.0], [27.5, 55.2], [23.0, 56.5], [24.5, 54.6], [23.6, 54.2]],
   war: [[20.8, 52.1]],
-  ukr: [[29.5, 49.8], [34.5, 49.5], [26.0, 50.5]],
+  ukr: [[29.5, 49.8], [34.5, 49.5], [26.0, 50.5], [24.6, 51.2]],
   sev: [[34.3, 45.2], [36.5, 47.3], [42.0, 47.0], [45.5, 44.8], [40.0, 45.5]],
-  gal: [[23.6, 49.4], [25.5, 48.5]],
-  boh: [[14.5, 49.8], [16.5, 49.4]],
-  vie: [[16.0, 47.7], [14.2, 47.3]],
+  gal: [[23.6, 49.4], [25.5, 48.5], [19.9, 50.0]],
+  boh: [[14.5, 49.8], [16.5, 49.4], [17.6, 49.6]],
+  vie: [[16.0, 47.7], [14.2, 47.3], [17.8, 48.4]],
   bud: [[19.8, 47.1], [22.5, 46.7], [21.5, 48.3]],
-  tyr: [[11.5, 46.8]],
+  tyr: [[11.5, 46.8], [13.2, 47.6]],
   tri: [[14.3, 45.5], [17.2, 44.2], [16.0, 43.4]],
-  ven: [[11.8, 45.4], [10.4, 45.3]],
-  pie: [[7.7, 44.9], [9.0, 45.6]],
+  ven: [[11.8, 45.4], [10.4, 45.3], [13.3, 43.5], [12.3, 44.3], [13.7, 43.0]],
+  pie: [[7.7, 44.9], [9.0, 45.6], [8.6, 44.35]],
   tus: [[11.0, 43.4]],
-  rom: [[12.8, 42.0]],
-  apu: [[16.2, 41.0], [15.2, 41.7]],
-  nap: [[16.2, 39.3], [14.2, 37.5], [16.2, 38.6]],
+  rom: [[12.8, 42.0], [12.3, 42.4]],
+  apu: [[16.2, 41.0], [15.2, 41.7], [15.0, 41.9]],
+  nap: [[16.2, 39.3], [14.2, 37.5], [16.2, 38.6], [14.6, 40.9]],
   ser: [[20.6, 43.8]],
   alb: [[19.9, 41.2]],
   gre: [[21.9, 39.2], [22.3, 37.5], [23.5, 40.6]],
-  bul: [[25.2, 42.6]],
+  bul: [[25.2, 42.6], [25.5, 41.15]],
   rum: [[25.2, 45.4], [27.8, 45.2], [23.5, 46.5]],
   con: [[27.2, 41.4], [29.5, 40.3]],
   ank: [[32.8, 40.4], [36.0, 41.0]],
   smy: [[28.3, 38.6], [32.5, 38.2], [35.8, 37.4]],
   arm: [[41.0, 40.1], [42.5, 41.5], [39.0, 39.0]],
   syr: [[37.2, 35.4], [39.5, 36.5], [36.8, 33.5]],
-  spa: [[-3.7, 40.1], [-4.5, 42.5], [-0.8, 41.6], [-4.6, 37.6], [-1.5, 38.6]],
+  spa: [[-3.7, 40.1], [-4.5, 42.5], [-0.8, 41.6], [-4.6, 37.6], [-1.5, 38.6], [2.0, 41.6]],
   por: [[-8.1, 39.8], [-8.1, 41.4], [-8.0, 37.6]],
   naf: [[-2.0, 33.0], [2.5, 35.2], [6.0, 35.0], [-6.5, 33.5], [-3.5, 30.0], [1.0, 31.0]],
   tun: [[9.6, 35.5], [9.0, 33.0]],
@@ -81,10 +82,10 @@ const NEUTRAL_LAND = [
   [48.5, 47.0], [48.0, 50.5], [49.0, 55.0], [49.0, 60.0], [49.0, 66.0], // bord est
 ];
 const SEA = {
-  nao: [[-20.0, 54.0], [-16.0, 48.0], [-22.0, 61.0], [-13.0, 58.0]],
-  nwg: [[2.0, 66.0], [-8.0, 66.5], [8.0, 70.0], [-2.0, 71.5]],
+  nao: [[-20.0, 54.0], [-16.0, 48.0], [-22.0, 61.0], [-13.0, 58.0], [-6.6, 55.7]],
+  nwg: [[2.0, 66.0], [-8.0, 66.5], [8.0, 70.0], [-2.0, 71.5], [-3.0, 59.6]],
   bar: [[38.0, 71.5], [30.0, 72.0], [38.5, 66.5]],
-  nth: [[3.0, 56.0], [1.5, 58.5], [2.5, 53.5]],
+  nth: [[3.0, 56.0], [1.5, 58.5], [2.5, 53.5], [7.6, 56.0]],
   ska: [[9.5, 57.9]],
   hel: [[7.5, 54.3]],
   bal: [[17.5, 55.8], [19.5, 58.0], [13.5, 54.6]],
@@ -93,7 +94,7 @@ const SEA = {
   iri: [[-6.5, 51.5], [-5.0, 53.8], [-9.0, 51.0]],
   mao: [[-13.0, 43.0], [-13.0, 37.0], [-16.0, 40.0], [-11.0, 33.0], [-4.5, 45.5]],
   wes: [[3.0, 38.5], [-1.5, 36.6], [6.5, 38.5]],
-  lyo: [[5.0, 42.0], [7.5, 43.4]],
+  lyo: [[5.0, 42.0], [7.5, 43.4], [3.6, 42.0]],
   tys: [[11.5, 39.5], [13.5, 41.0]],
   ion: [[18.5, 37.0], [20.0, 34.5], [15.0, 35.0], [18.5, 39.5], [24.0, 33.5]],
   adr: [[15.5, 43.0], [13.0, 44.8], [18.3, 41.6]],
@@ -139,32 +140,58 @@ for (const f of geo.features) {
 }
 
 
-// --- 2. Attribution par propagation (Dijkstra sur la grille, 8 voisins) ---
+// Détroit de l'Øresund : sur le plateau, le Danemark touche la Suède ; on y pose un pont de terre d'une case.
+for (const [lon, lat] of [[12.7, 55.7], [12.7, 55.9], [12.7, 56.1]]) land[Math.floor(cy(lat)) * W + Math.floor(cx(lon))] = 1;
+
+// --- 2. Attribution par propagation contrainte (Dijkstra sur la grille, 8 voisins) ---
+// Terre et mer poussent ensemble ; une case ne peut être prise par un territoire que si cela ne le fait pas
+// toucher un territoire qui ne lui est pas adjacent dans les règles officielles (graphe ARMY_ADJ ∪ FLEET_ADJ).
 const ids = [];
 const owner = new Int16Array(W * H).fill(-1);
-function grow(seeds, isLand) {
-  const dist = new Float64Array(W * H).fill(Infinity);
-  // file de priorité simple (tas binaire)
+const NEUTRAL = 0;
+ids.push('_neutral');
+const allSeeds = [];
+for (const s of NEUTRAL_LAND) allSeeds.push([NEUTRAL, true, ...s]);
+for (const [id, seeds] of Object.entries(LAND)) { const o = ids.push(id) - 1; for (const s of seeds) allSeeds.push([o, true, ...s]); }
+for (const [id, seeds] of Object.entries(SEA)) { const o = ids.push(id) - 1; for (const s of seeds) allSeeds.push([o, false, ...s]); }
+const idx = Object.fromEntries(ids.map((id, i) => [id, i]));
+const allowed = new Set();
+const pairKey = (a, b) => (a < b ? a * 1000 + b : b * 1000 + a);
+for (const [a, set] of [...ARMY_ADJ, ...FLEET_ADJ]) for (const b of set) {
+  const pa = idx[provOf(a)], pb = idx[provOf(b)];
+  if (pa !== undefined && pb !== undefined) allowed.add(pairKey(pa, pb));
+}
+const mayTouch = (a, b) => a === b || a === NEUTRAL || b === NEUTRAL || a < 0 || b < 0 || allowed.has(pairKey(a, b));
+function conflicts(i, o) {
+  const x = i % W, y = (i / W) | 0;
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const xx = x + dx, yy = y + dy;
+    if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+    if (!mayTouch(o, owner[yy * W + xx])) return true;
+  }
+  return false;
+}
+function grow(seeds) {
   const heap = [];
   const push = (d, i, o) => { heap.push([d, i, o]); let k = heap.length - 1; while (k > 0) { const p = (k - 1) >> 1; if (heap[p][0] <= heap[k][0]) break; [heap[p], heap[k]] = [heap[k], heap[p]]; k = p; } };
   const pop = () => { const top = heap[0]; const last = heap.pop(); if (heap.length) { heap[0] = last; let k = 0; for (;;) { const l = 2 * k + 1, r = l + 1; let m = k; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === k) break; [heap[m], heap[k]] = [heap[k], heap[m]]; k = m; } } return top; };
-  for (const [o, lon, lat] of seeds) {
-    let x = Math.round(cx(lon) - 0.5), y = Math.round(cy(lat) - 0.5);
-    // ramener la graine sur une cellule du bon type
-    let best = null;
-    for (let r = 0; r < 12 && !best; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+  const best = new Map(); // (cellule, territoire) -> distance
+  for (const [o, isLand, lon, lat] of seeds) {
+    const x = Math.round(cx(lon) - 0.5), y = Math.round(cy(lat) - 0.5);
+    let hit = null;
+    for (let r = 0; r < 12 && !hit; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
       const xx = x + dx, yy = y + dy;
       if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
-      if (land[yy * W + xx] === (isLand ? 1 : 0) && !best) best = [xx, yy];
+      if (land[yy * W + xx] === (isLand ? 1 : 0) && !hit) hit = [xx, yy];
     }
-    if (!best) { console.warn('graine hors type', o, lon, lat); continue; }
-    const i = best[1] * W + best[0];
-    dist[i] = 0; push(0, i, o);
+    if (!hit) { console.warn('graine hors type', ids[o], lon, lat); continue; }
+    push(0, hit[1] * W + hit[0], o);
   }
+  const isLandOf = (o) => o === NEUTRAL || !!LAND[ids[o]];
   while (heap.length) {
     const [d, i, o] = pop();
-    if (d > dist[i] || owner[i] !== -1 && dist[i] < d) continue;
-    if (owner[i] !== -1 && owner[i] !== o && dist[i] === d) continue;
+    if (owner[i] !== -1) continue;
+    if (conflicts(i, o)) continue; // ce territoire ne peut pas s'étendre ici
     owner[i] = o;
     const x = i % W, y = (i / W) | 0;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
@@ -172,21 +199,14 @@ function grow(seeds, isLand) {
       const xx = x + dx, yy = y + dy;
       if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
       const j = yy * W + xx;
-      if (land[j] !== (isLand ? 1 : 0)) continue;
-      // distance projetée (x compressé par cos(lat))
+      if (owner[j] !== -1 || land[j] !== (isLandOf(o) ? 1 : 0)) continue;
       const nd = d + Math.hypot(dx * KX, dy);
-      if (nd < dist[j]) { dist[j] = nd; push(nd, j, o); }
+      const k = j * 128 + o;
+      if (nd < (best.get(k) ?? Infinity)) { best.set(k, nd); push(nd, j, o); }
     }
   }
 }
-const NEUTRAL = 0;
-ids.push('_neutral');
-const landSeeds = [], seaSeeds = [];
-for (const s of NEUTRAL_LAND) landSeeds.push([NEUTRAL, ...s]);
-for (const [id, seeds] of Object.entries(LAND)) { const o = ids.push(id) - 1; for (const s of seeds) landSeeds.push([o, ...s]); }
-for (const [id, seeds] of Object.entries(SEA)) { const o = ids.push(id) - 1; for (const s of seeds) seaSeeds.push([o, ...s]); }
-grow(landSeeds, true);
-grow(seaSeeds, false);
+grow(allSeeds);
 
 
 // --- 3. Nettoyage : îlots minuscules et petites enclaves rattachés au voisin majoritaire ---
@@ -226,7 +246,11 @@ for (let pass = 0; pass < 4; pass++) {
       }
     }
     if (!votes.size) return;
-    const best = [...votes.entries()].sort((p, q) => q[1] - p[1] || p[0] - q[0])[0][0];
+    // on ne choisit qu'un voisin compatible avec tous les voisins du morceau (pas de contact interdit)
+    const around = new Set(votes.keys());
+    const ok = [...votes.entries()].filter(([v]) => [...around].every((n) => mayTouch(v, n)));
+    let best = ok.sort((p, q) => q[1] - p[1] || p[0] - q[0])[0]?.[0];
+    if (best === undefined) { if (!land[comp[0]]) return; best = NEUTRAL; }
     for (const c of comp) lab[c] = best;
     changed++;
   });
