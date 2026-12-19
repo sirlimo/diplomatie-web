@@ -635,8 +635,21 @@ function Instanced({ spots, geo, color }: { spots: TreeSpot[]; geo: THREE.Buffer
   );
 }
 
-export function Decor({ season }: { season: Season }) {
+/** Monuments gardés dans la vue Ordres épurée : un repère par capitale. */
+const SPARSE_LANDMARKS = new Set(['par', 'lon', 'ber', 'mos', 'rom', 'vie', 'con']);
+
+export function Decor({ season, sparse }: { season: Season; sparse?: boolean }) {
   const snow = season !== 'S';
+  if (sparse) {
+    return (
+      <group>
+        {Object.entries(LANDMARKS).filter(([p]) => SPARSE_LANDMARKS.has(p)).map(([p, l]) => {
+          const [x, z] = LANDMARK_SPOTS[p];
+          return <group key={p} position={[x, LAND_H, z]} scale={(l.s ?? 1) * 0.8}>{l.el()}</group>;
+        })}
+      </group>
+    );
+  }
   return (
     <group>
       {Object.entries(LANDMARKS).map(([p, l]) => {

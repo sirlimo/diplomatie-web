@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { OrbitControls, QuadraticBezierLine, Line } from '@react-three/drei';
 import * as THREE from 'three';
@@ -21,10 +21,14 @@ export interface ArrowSpec {
   power: Power;
   result?: OrderResult;
   unitType?: 'A' | 'F';
+  /** Aperçu (survol) : flèche dessinée en pointillés clairs. */
+  preview?: boolean;
 }
 
 export interface BoardProps {
   state: GameState;
+  /** Clic droit sur un territoire (soutien rapide). */
+  onProvinceRightClick?: (prov: string) => void;
   arrows: ArrowSpec[];
   highlights: string[];
   selected?: string;
@@ -33,8 +37,6 @@ export interface BoardProps {
   anim?: { record: PhaseRecord; key: number } | null;
   onAnimDone?: () => void;
   mode?: 'orders' | 'diplomat';
-  /** Appelé quand le zoom franchit un seuil (seulement si le joueur a un diplomate). */
-  onZoomMode?: (m: 'orders' | 'diplomat') => void;
   cinematic?: boolean;
   avatars?: Avatar[];
   mySid?: string;
@@ -64,55 +66,32 @@ function extrude(polys: Ring[][], depth: number) {
   return g;
 }
 
-/** Seuils du zoom : en dessous de ZOOM_IN, le diplomate prend la main ; au-delà de ZOOM_OUT, retour aux ordres. */
-export const ZOOM_IN = 13;
-export const ZOOM_OUT = 16;
-
 export function Board3D(props: BoardProps) {
   const me = props.avatars?.find((a) => a.sid === props.mySid);
-  const inPalace = !!me && me.place !== 'map' && props.mode === 'diplomat';
   const diplo = props.mode === 'diplomat';
+  const inPalace = !!me && me.place !== 'map' && diplo;
+  const locked = !diplo && !props.cinematic;
   return (
-    <Canvas shadows camera={{ position: [7, 28, 21], fov: 45, near: 0.1, far: 400 }} dpr={[1, 2]}>
-      <OrbitControls makeDefault target={[7, 0, -3]} maxPolarAngle={diplo ? 1.4 : 1.25}
-        minDistance={diplo ? 1.5 : props.onZoomMode ? 5 : 6} maxDistance={inPalace ? 11 : diplo ? ZOOM_OUT + 3 : 60} enableDamping
-        zoomToCursor={!diplo} autoRotate={!!props.cinematic} autoRotateSpeed={0.6} />
+    <Canvas shadows camera={{ position: [8, 38, 13], fov: 45, near: 0.1, far: 400 }} dpr={[1, 2]}>
+      <OrbitControls makeDefault target={[8, 0, -1]} maxPolarAngle={diplo ? 1.4 : 1.25}
+        // vue Ordres : orientation verrouillée (nord en haut), on ne fait que glisser et zoomer
+        enableRotate={!locked} screenSpacePanning={false}
+        mouseButtons={locked ? { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN } : { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }}
+        minDistance={diplo ? 1.5 : 8} maxDistance={inPalace ? 14 : 60} enableDamping
+        zoomToCursor={locked} autoRotate={!!props.cinematic} autoRotateSpeed={0.6} />
       <CameraModes mode={props.mode ?? 'orders'} cinematic={!!props.cinematic} />
-      {props.onZoomMode && !props.cinematic && !inPalace && <ZoomWatcher mode={props.mode ?? 'orders'} onZoomMode={props.onZoomMode} />}
       <Inside {...props} />
     </Canvas>
   );
 }
 
-/** Surveille la distance caméra–cible et demande le changement de mode quand on franchit un seuil. */
-function ZoomWatcher({ mode, onZoomMode }: { mode: 'orders' | 'diplomat'; onZoomMode: (m: 'orders' | 'diplomat') => void }) {
-  const { camera, controls } = useThree() as unknown as { camera: THREE.Camera; controls: { target: THREE.Vector3 } | null };
-  const asked = useRef<string | null>(null);
-  const since = useRef(performance.now());
-  useEffect(() => { asked.current = null; since.current = performance.now(); }, [mode]);
-  useFrame(() => {
-    if (!controls || asked.current || performance.now() - since.current < 800) return;
-    const d = camera.position.distanceTo(controls.target);
-    (window as unknown as { __zoomD: number }).__zoomD = d;
-    if (mode === 'orders' && d < ZOOM_IN) { asked.current = 'diplomat'; onZoomMode('diplomat'); }
-    else if (mode === 'diplomat' && d > ZOOM_OUT) { asked.current = 'orders'; onZoomMode('orders'); }
-  });
-  return null;
-}
-
-/** Remet la vue d'ensemble quand on revient au mode Ordres. */
+/** Remet la vue d'ensemble (Europe vue d'en haut, nord en haut) quand on revient au mode Ordres. */
 function CameraModes({ mode, cinematic }: { mode: string; cinematic: boolean }) {
   const { camera, controls } = useThree() as unknown as { camera: THREE.Camera; controls: { target: THREE.Vector3; update: () => void } | null };
-  const first = useRef(true);
   useEffect(() => {
     if ((mode === 'orders' || cinematic) && controls) {
-      // au retour du mode diplomate, on recule au-dessus de l'endroit où l'on était
-      const t = first.current || cinematic ? new THREE.Vector3(cinematic ? 4 : 7, 0, -3) : controls.target.clone().setY(0);
-      first.current = false;
-      t.x = Math.max(-8, Math.min(20, t.x)); t.z = Math.max(-14, Math.min(8, t.z));
-      if (cinematic) camera.position.set(2, 22, 24);
-      else camera.position.set(t.x, 22, t.z + 16);
-      controls.target.copy(t);
+      if (cinematic) { camera.position.set(2, 22, 24); controls.target.set(4, 0, -3); }
+      else { camera.position.set(8, 38, 13); controls.target.set(8, 0, -1); }
       controls.update();
     }
   }, [mode, cinematic, camera, controls]);
@@ -148,14 +127,14 @@ function Inside(props: BoardProps) {
   );
 }
 
-function Scene({ state, arrows, highlights, selected, onProvinceClick, onHover, anim, onAnimDone, mode, avatars, mySid, closed, pigeons, palaceCounts, onPalaceClick }: BoardProps) {
+function Scene({ state, arrows, highlights, selected, onProvinceClick, onProvinceRightClick, onHover, anim, onAnimDone, mode, avatars, mySid, closed, pigeons, palaceCounts, onPalaceClick }: BoardProps) {
   const hl = useMemo(() => new Set(highlights), [highlights]);
   const [hover, setHover] = useState<string | null>(null);
   const shownState = anim ? anim.record.state : state;
   return (
     <group>
-      <Water onClick={mode === 'diplomat' ? (x, z) => { local.target = { x, z }; } : undefined} />
-      <Neutral onClick={mode === 'diplomat' ? (x, z) => { local.target = { x, z }; } : undefined} />
+      <Water />
+      <Neutral />
       {PROVINCES.map((p) => (
         <ProvinceTile
           key={p.id}
@@ -164,23 +143,23 @@ function Scene({ state, arrows, highlights, selected, onProvinceClick, onHover, 
           highlighted={hl.has(p.id)}
           hovered={hover === p.id}
           selected={selected ? provOf(selected) === p.id : false}
-          onClick={(id, pt) => {
-            if (mode === 'diplomat') local.target = { x: pt.x, z: pt.z };
-            else onProvinceClick?.(id);
-          }}
+          onClick={(id) => { if (mode !== 'diplomat') onProvinceClick?.(id); }}
+          onRightClick={(id) => { if (mode !== 'diplomat') onProvinceRightClick?.(id); }}
           onHover={(on) => { setHover(on ? p.id : null); onHover?.(on ? p.id : null); }}
         />
       ))}
       <Borders />
       <SupplyCenters state={shownState} />
-      <Decor season={shownState.season} />
+      <Decor season={shownState.season} sparse={mode !== 'diplomat'} />
       <Labels small={mode === 'diplomat'} />
+      <UnitScale.Provider value={mode === 'diplomat' ? 1 : 1.6}>
       {anim
         ? <AnimatedUnits key={anim.key} record={anim.record} after={state} onDone={onAnimDone} onProvinceClick={onProvinceClick} />
         : <Units units={state.units} dislodged={state.dislodged.map((d) => d.unit)} selected={selected} onProvinceClick={onProvinceClick} />}
+      </UnitScale.Provider>
       {(anim ? anim.record.orders.map((o) => ({ order: o.order, power: o.power, result: o.result, unitType: o.unitType })) : arrows).map((a, i) => <OrderArrow key={i} spec={a} />)}
-      <Weather season={shownState.season} />
-      {POWERS.map((p) => (
+      <Weather key={shownState.season} season={shownState.season} />
+      {mode === 'diplomat' && POWERS.map((p) => (
         <PalaceBuilding key={p} power={p} count={palaceCounts?.[p] ?? 0} closed={!!closed?.[p]} onClick={() => onPalaceClick?.(p)} />
       ))}
       <ClosedZones state={shownState} closed={closed ?? {}} />
@@ -212,9 +191,9 @@ function Neutral({ onClick }: { onClick?: (x: number, z: number) => void }) {
   );
 }
 
-function ProvinceTile({ id, state, highlighted, hovered, selected, onClick, onHover }: {
+function ProvinceTile({ id, state, highlighted, hovered, selected, onClick, onRightClick, onHover }: {
   id: string; state: GameState; highlighted: boolean; hovered: boolean; selected: boolean;
-  onClick?: (p: string, point: THREE.Vector3) => void; onHover: (on: boolean) => void;
+  onClick?: (p: string, point: THREE.Vector3) => void; onRightClick?: (p: string) => void; onHover: (on: boolean) => void;
 }) {
   const p = PROV[id];
   const sea = p.type === 'sea';
@@ -224,7 +203,7 @@ function ProvinceTile({ id, state, highlighted, hovered, selected, onClick, onHo
     const base = new THREE.Color(SEASON_LAND[state.season]);
     const owner = p.sc ? state.centers[id] : undefined;
     const occupant = state.units.find((u) => provOf(u.loc) === id)?.power;
-    if (owner) base.lerp(new THREE.Color(POWER_INFO[owner].color), state.season === 'W' ? 0.45 : 0.6);
+    if (owner) base.lerp(new THREE.Color(POWER_INFO[owner].color), state.season === 'W' ? 0.6 : 0.75);
     else if (occupant) base.lerp(new THREE.Color(POWER_INFO[occupant].color), 0.22);
     if (hovered) base.offsetHSL(0, 0, 0.08);
     return base;
@@ -236,8 +215,9 @@ function ProvinceTile({ id, state, highlighted, hovered, selected, onClick, onHo
       receiveShadow
       castShadow={!sea}
       onClick={(e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); onClick?.(id, e.point); }}
-      onPointerOver={(e) => { e.stopPropagation(); onHover(true); }}
-      onPointerOut={() => onHover(false)}
+      onContextMenu={(e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); e.nativeEvent.preventDefault(); onRightClick?.(id); }}
+      onPointerOver={(e) => { e.stopPropagation(); onHover(true); document.body.style.cursor = highlighted ? 'pointer' : ''; }}
+      onPointerOut={() => { onHover(false); document.body.style.cursor = ''; }}
     >
       <meshStandardMaterial
         color={color}
@@ -246,21 +226,21 @@ function ProvinceTile({ id, state, highlighted, hovered, selected, onClick, onHo
         metalness={sea ? 0.1 : 0}
         transparent={sea}
         opacity={sea ? 0.82 : 1}
-        emissive={highlighted || selected ? '#ffe9a6' : '#000000'}
-        emissiveIntensity={glow}
+        emissive={selected ? '#ffe9a6' : highlighted ? (hovered ? '#fff3b0' : '#ffe9a6') : '#000000'}
+        emissiveIntensity={highlighted && hovered ? 0.4 : glow}
       />
     </mesh>
   );
 }
 
+/** Frontières bien marquées : traits sombres et épais entre territoires terrestres, traits clairs en mer. */
 function Borders() {
   const lines = useMemo(() => {
     const out: { pts: [number, number, number][]; sea: boolean }[] = [];
     for (const p of PROVINCES) {
-      const h = heightOf(p.id) + 0.004;
+      const h = heightOf(p.id) + 0.006;
       for (const poly of MAP.provinces[p.id].polys) {
-        const ring = poly[0];
-        out.push({ pts: [...ring, ring[0]].map(([x, y]) => [x, h, -y] as [number, number, number]), sea: p.type === 'sea' });
+        for (const ring of poly) out.push({ pts: [...ring, ring[0]].map(([x, y]) => [x, h, -y] as [number, number, number]), sea: p.type === 'sea' });
       }
     }
     return out;
@@ -268,7 +248,7 @@ function Borders() {
   return (
     <group>
       {lines.map((l, i) => (
-        <Line key={i} points={l.pts} color={l.sea ? '#8fc3e6' : '#3d3526'} lineWidth={l.sea ? 0.6 : 1} transparent opacity={l.sea ? 0.5 : 0.7} />
+        <Line key={i} points={l.pts} color={l.sea ? '#d8ecfa' : '#17130d'} lineWidth={l.sea ? 1.3 : 2.4} transparent opacity={l.sea ? 0.55 : 0.9} />
       ))}
     </group>
   );
@@ -362,13 +342,17 @@ function Labels({ small }: { small?: boolean }) {
   );
 }
 
-/** Position d'une unité : les flottes sont posées en mer, au large de leur côte. */
+/** Taille des pions : plus gros dans la vue Ordres, pour bien les voir de haut. */
+const UnitScale = createContext(1);
+
+/** Position d'une unité : les flottes restent dans leur case, au bord de l'eau pour une côte. */
 export const unitPos = (type: 'A' | 'F', loc: string): [number, number, number] => (type === 'F' ? fleetPos(loc) : posOf(loc));
 
 function UnitMesh({ unit, dislodged, selected, anim }: { unit: Unit; dislodged?: boolean; selected?: boolean; anim?: React.MutableRefObject<UnitAnim> }) {
   const color = POWER_INFO[unit.power].color;
+  const k = useContext(UnitScale);
   return (
-    <group>
+    <group scale={k}>
       {unit.type === 'A' ? <TankModel color={color} anim={anim} /> : <SteamshipModel color={color} anim={anim} />}
       {selected && (
         <mesh rotation-x={-Math.PI / 2} position={[0, 0.02, 0]}>
@@ -500,12 +484,12 @@ function AnimatedUnits({ record, onDone, onProvinceClick }: { record: PhaseRecor
       if (it.kind === 'move') {
         g.position.lerpVectors(it.from, it.to, ease(m));
         a.moving = m > 0 && m < 1 ? 1 : 0;
-        // les navires restent sur l'eau, les chars suivent le relief
-        g.position.y = it.unit.type === 'F' ? SEA_H : surfaceAt(g.position.x, g.position.z);
+        // chars et navires suivent la surface (un navire peut longer sa côte)
+        g.position.y = surfaceAt(g.position.x, g.position.z);
       } else if (it.kind === 'bounce' || (it.kind === 'dislodged' && !it.from.equals(it.to))) {
         const k = m < 0.5 ? ease(m * 2) * 0.4 : ease((1 - m) * 2) * 0.4;
         g.position.lerpVectors(it.from, it.to, k);
-        g.position.y = it.unit.type === 'F' ? SEA_H : surfaceAt(g.position.x, g.position.z);
+        g.position.y = surfaceAt(g.position.x, g.position.z);
         a.moving = m > 0 && m < 1 ? 1 : 0;
       } else {
         g.position.copy(it.from);
@@ -541,7 +525,7 @@ function AnimatedUnits({ record, onDone, onProvinceClick }: { record: PhaseRecor
 function OrderArrow({ spec }: { spec: ArrowSpec }) {
   const { order, power, result } = spec;
   const ut = spec.unitType ?? 'A';
-  const color = POWER_INFO[power].color;
+  const color = spec.preview ? '#fff6d0' : POWER_INFO[power].color;
   const failed = result && result !== 'ok';
   const lift = 0.45;
   if (order.type === 'M' || order.type === 'R') {
@@ -551,7 +535,7 @@ function OrderArrow({ spec }: { spec: ArrowSpec }) {
     const end = b.clone().lerp(mid, 0.18);
     return (
       <group>
-        <QuadraticBezierLine start={a} end={end} mid={mid} color={failed ? '#ff5a4e' : color} lineWidth={3.2} dashed={order.type === 'M' && !!order.viaConvoy} dashSize={0.2} gapSize={0.12} />
+        <QuadraticBezierLine start={a} end={end} mid={mid} color={failed ? '#ff5a4e' : color} lineWidth={3.2} dashed={spec.preview || (order.type === 'M' && !!order.viaConvoy)} dashSize={0.2} gapSize={0.12} />
         <ArrowHead from={mid} to={end} color={failed ? '#ff5a4e' : color} />
         {failed && <Cross at={end} />}
       </group>

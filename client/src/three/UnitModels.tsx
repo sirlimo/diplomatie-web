@@ -16,6 +16,9 @@ const mat = (c: string, ghost?: boolean, extra: Partial<THREE.MeshStandardMateri
   new THREE.MeshStandardMaterial({ color: c, flatShading: true, transparent: ghost, opacity: ghost ? 0.5 : 1, ...extra });
 
 /** Bouffées de fumée réutilisables. */
+/** Effets (fumée, éclairs, sillage) : jamais cliquables. */
+const noRay = () => null;
+
 export function Puffs({ count, origin, rise, spread, size, color, rate, active }: {
   count: number; origin: [number, number, number]; rise: number; spread: number; size: number; color: string; rate: number;
   active: () => boolean;
@@ -35,7 +38,7 @@ export function Puffs({ count, origin, rise, spread, size, color, rate, active }
       mats[i].opacity = 0.55 * (1 - t);
     });
   });
-  return <group>{seeds.map((_, i) => <mesh key={i} ref={(r) => { refs.current[i] = r; }} material={mats[i]}><icosahedronGeometry args={[1, 0]} /></mesh>)}</group>;
+  return <group>{seeds.map((_, i) => <mesh key={i} ref={(r) => { refs.current[i] = r; }} material={mats[i]} raycast={noRay}><icosahedronGeometry args={[1, 0]} /></mesh>)}</group>;
 }
 
 export function TankModel({ color, ghost, anim }: { color: string; ghost?: boolean; anim?: React.MutableRefObject<UnitAnim> }) {
@@ -113,11 +116,11 @@ export function TankModel({ color, ghost, anim }: { color: string; ghost?: boole
           <mesh castShadow material={m.hull}><cylinderGeometry args={[0.13, 0.15, 0.1, 7]} /></mesh>
           <mesh position={[0, 0.07, -0.02]} material={m.trim}><cylinderGeometry args={[0.06, 0.07, 0.04, 7]} /></mesh>
           <mesh ref={barrel} position={[0, 0.01, 0.36]} rotation-x={Math.PI / 2} castShadow material={m.metal}><cylinderGeometry args={[0.022, 0.026, 0.4, 6]} /></mesh>
-          <mesh ref={flash} position={[0, 0.01, 0.6]} visible={false}>
+          <mesh ref={flash} raycast={noRay} position={[0, 0.01, 0.6]} visible={false}>
             <icosahedronGeometry args={[0.07, 0]} /><meshBasicMaterial color="#ffd35a" />
           </mesh>
           <group ref={smoke} visible={false}>
-            {[0, 1, 2].map((i) => <mesh key={i}><icosahedronGeometry args={[1, 0]} /><meshStandardMaterial color="#c9c4b8" transparent opacity={0.6} depthWrite={false} flatShading /></mesh>)}
+            {[0, 1, 2].map((i) => <mesh key={i} raycast={noRay}><icosahedronGeometry args={[1, 0]} /><meshStandardMaterial color="#c9c4b8" transparent opacity={0.6} depthWrite={false} flatShading /></mesh>)}
           </group>
           <mesh position={[-0.08, 0.2, -0.08]} material={m.dark}><cylinderGeometry args={[0.006, 0.006, 0.3, 3]} /></mesh>
         </group>
@@ -156,7 +159,7 @@ export function SteamshipModel({ color, ghost, anim }: { color: string; ghost?: 
   });
   return (
     <group scale={0.9}>
-      <mesh ref={wake} position={[0, 0.005, -0.55]} rotation-x={-Math.PI / 2}>
+      <mesh ref={wake} raycast={noRay} position={[0, 0.005, -0.55]} rotation-x={-Math.PI / 2}>
         <planeGeometry args={[0.3, 0.6]} /><meshBasicMaterial color="#ffffff" transparent opacity={0.2} depthWrite={false} />
       </mesh>
       <group ref={ship}>
@@ -193,7 +196,7 @@ export function SteamshipModel({ color, ghost, anim }: { color: string; ghost?: 
         <group ref={gun} position={[0, 0.13, 0.3]}>
           <mesh material={m.top}><cylinderGeometry args={[0.035, 0.04, 0.04, 6]} /></mesh>
           <mesh position={[0, 0.01, 0.08]} rotation-x={Math.PI / 2} material={m.top}><cylinderGeometry args={[0.012, 0.014, 0.14, 5]} /></mesh>
-          <mesh ref={flash} position={[0, 0.01, 0.18]} visible={false}><icosahedronGeometry args={[0.05, 0]} /><meshBasicMaterial color="#ffd35a" /></mesh>
+          <mesh ref={flash} raycast={noRay} position={[0, 0.01, 0.18]} visible={false}><icosahedronGeometry args={[0.05, 0]} /><meshBasicMaterial color="#ffd35a" /></mesh>
         </group>
       </group>
     </group>

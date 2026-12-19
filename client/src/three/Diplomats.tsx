@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
-  EMOTES, LAND_H, MAP, PALACE_XZ, POWERS, POWER_INFO, PROVINCES, groundAt, zoneOwner,
+  EMOTES, FLIGHT_MS, LAND_H, MAP, PALACE_XZ, POWERS, POWER_INFO, PROVINCES, groundAt, zoneOwner,
   type Avatar, type GameState, type Pigeon, type Power,
 } from '@diplo/shared';
 import { socket } from '../api';
@@ -143,8 +143,12 @@ const EMOTE_ICON = Object.fromEntries(EMOTES.map((e) => [e.kind, e.icon]));
 /** Un diplomate (le sien ou celui d'un autre), interpolé vers sa position. */
 export function DiplomatAvatar({ a, isMe, inPalace }: { a: Avatar; isMe: boolean; inPalace?: boolean }) {
   const g = useRef<THREE.Group>(null);
+  const body = useRef<THREE.Group>(null);
+  const plane = useRef<THREE.Group>(null);
+  const prop = useRef<THREE.Mesh>(null);
   const walking = useRef(0);
   const last = useRef(new THREE.Vector3(a.x, 0, a.z));
+  const lift = useRef(0);
   const emoteRef = useRef<THREE.Group>(null);
   const color = POWER_INFO[a.power].color;
   useLayoutEffect(() => {
@@ -154,34 +158,63 @@ export function DiplomatAvatar({ a, isMe, inPalace }: { a: Avatar; isMe: boolean
   }, []);
   useFrame((_, dt) => {
     if (!g.current) return;
-    const tx = isMe ? local.x : a.x, tz = isMe ? local.z : a.z;
-    const rot = isMe ? local.rot : a.rot;
+    // vol de retour après expulsion : t ∈ [0, 1], ou null
+    let flyT: number | null = null;
+    let tx = isMe ? local.x : a.x, tz = isMe ? local.z : a.z;
+    if (isMe && local.flight) flyT = Math.min(1, (performance.now() - local.flight.start) / FLIGHT_MS);
+    else if (!isMe && a.flight) {
+      const t = (Date.now() - a.flight.at) / FLIGHT_MS;
+      if (t >= 0 && t < 1) {
+        flyT = t;
+        const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        tx = a.flight.fx + (a.x - a.flight.fx) * e; tz = a.flight.fz + (a.z - a.flight.fz) * e;
+      }
+    }
+    const rot = isMe ? local.rot : flyT !== null && a.flight ? Math.atan2(a.x - a.flight.fx, a.z - a.flight.fz) : a.rot;
     const p = g.current.position;
-    if (!isMe) { p.x += (tx - p.x) * Math.min(1, dt * 10); p.z += (tz - p.z) * Math.min(1, dt * 10); }
+    if (!isMe && flyT === null) { p.x += (tx - p.x) * Math.min(1, dt * 10); p.z += (tz - p.z) * Math.min(1, dt * 10); }
     else { p.x = tx; p.z = tz; }
     const ground = inPalace ? 0 : groundAt(p.x, p.z);
     p.y = ground > p.y ? ground : p.y + (ground - p.y) * Math.min(1, dt * 10);
+    // saut : le sien en direct, celui des autres lissé
+    const jump = isMe ? local.y : (a.y ?? 0);
+    lift.current = isMe ? jump : lift.current + (jump - lift.current) * Math.min(1, dt * 14);
+    if (body.current) {
+      body.current.position.y = flyT !== null ? 0 : lift.current;
+      body.current.visible = flyT === null;
+    }
+    if (plane.current) {
+      plane.current.visible = flyT !== null;
+      if (flyT !== null) {
+        plane.current.position.y = 0.6 + Math.sin(Math.PI * flyT) * 2.4;
+        plane.current.rotation.x = -Math.cos(Math.PI * flyT) * 0.35;
+        plane.current.rotation.z = Math.sin(flyT * 9) * 0.08;
+      }
+      if (prop.current) prop.current.rotation.z += dt * 40;
+    }
     let dr = rot - g.current.rotation.y;
     while (dr > Math.PI) dr -= Math.PI * 2;
     while (dr < -Math.PI) dr += Math.PI * 2;
     g.current.rotation.y += dr * Math.min(1, dt * 10);
     const moved = Math.hypot(p.x - last.current.x, p.z - last.current.z) / Math.max(dt, 0.001);
-    walking.current += ((moved > 0.2 ? 1 : 0) - walking.current) * Math.min(1, dt * 8);
+    walking.current += ((moved > 0.2 && lift.current < 0.05 ? 1 : 0) - walking.current) * Math.min(1, dt * 8);
     last.current.set(p.x, 0, p.z);
     if (emoteRef.current) {
       const age = a.emote ? (Date.now() - a.emote.at) / 1000 : 99;
       emoteRef.current.visible = age < 3;
-      emoteRef.current.position.y = 1.15 + Math.min(age, 0.4) * 0.5 + Math.sin(age * 6) * 0.03;
+      emoteRef.current.position.y = 1.15 + lift.current + Math.min(age, 0.4) * 0.5 + Math.sin(age * 6) * 0.03;
     }
   });
   const onSea = !inPalace && groundAt(isMe ? local.x : a.x, isMe ? local.z : a.z) < LAND_H * 0.5;
   return (
     <group ref={g}>
-      <group rotation-y={0}>
+      <group ref={body}>
         <DiplomatModel color={color} walking={walking} onSea={onSea} emote={a.emote} />
-      </group>
-      <group rotation-y={0}>
         <Label text={`${a.mic ? (a.speaking ? '🔊 ' : '🎙 ') : ''}${a.name}`} y={0.98} height={0.2} bg={isMe ? 'rgba(224,180,60,0.92)' : 'rgba(20,24,32,0.78)'} fg={isMe ? '#1d1608' : '#fff'} />
+      </group>
+      <group ref={plane} visible={false}>
+        <Biplane color={color} propRef={prop} />
+        <Label text={`✈️ ${a.name}`} y={0.55} height={0.2} bg="rgba(20,24,32,0.78)" fg="#fff" />
       </group>
       <group ref={emoteRef} visible={false}>
         {a.emote && <Label text={EMOTE_ICON[a.emote.kind]} y={0} height={0.42} bg="rgba(255,255,255,0.95)" fg="#000" />}
@@ -192,6 +225,26 @@ export function DiplomatAvatar({ a, isMe, inPalace }: { a: Avatar; isMe: boolean
           <meshBasicMaterial color="#ffe17a" transparent opacity={0.8} />
         </mesh>
       )}
+    </group>
+  );
+}
+
+/** Petit biplan d'époque qui ramène un diplomate expulsé (nez vers +z). */
+function Biplane({ color, propRef }: { color: string; propRef: React.RefObject<THREE.Mesh> }) {
+  const canvas = '#efe3c2';
+  return (
+    <group scale={0.9}>
+      <mesh castShadow rotation-x={Math.PI / 2}><cylinderGeometry args={[0.07, 0.045, 0.75, 8]} /><meshStandardMaterial color={color} flatShading /></mesh>
+      <mesh position={[0, 0.06, 0.05]} castShadow><boxGeometry args={[0.95, 0.018, 0.2]} /><meshStandardMaterial color={canvas} flatShading /></mesh>
+      <mesh position={[0, -0.07, 0.07]} castShadow><boxGeometry args={[0.85, 0.018, 0.18]} /><meshStandardMaterial color={canvas} flatShading /></mesh>
+      {[-0.32, 0.32].map((x) => (
+        <mesh key={x} position={[x, 0, 0.06]}><boxGeometry args={[0.012, 0.13, 0.012]} /><meshStandardMaterial color="#5b4630" /></mesh>
+      ))}
+      <mesh position={[0, 0.02, -0.33]}><boxGeometry args={[0.32, 0.015, 0.1]} /><meshStandardMaterial color={canvas} flatShading /></mesh>
+      <mesh position={[0, 0.08, -0.34]}><boxGeometry args={[0.015, 0.14, 0.09]} /><meshStandardMaterial color={color} flatShading /></mesh>
+      <mesh position={[0, 0.1, -0.02]}><sphereGeometry args={[0.045, 8, 6]} /><meshStandardMaterial color="#2b2622" /></mesh>
+      <mesh position={[0, 0, 0.39]}><coneGeometry args={[0.04, 0.06, 8]} /><meshStandardMaterial color="#888" /></mesh>
+      <mesh ref={propRef} position={[0, 0, 0.42]}><boxGeometry args={[0.32, 0.03, 0.01]} /><meshStandardMaterial color="#4a3826" /></mesh>
     </group>
   );
 }
@@ -316,69 +369,92 @@ const keys = new Set<string>();
 if (typeof window !== 'undefined') {
   addEventListener('keydown', (e) => {
     const t = e.target as HTMLElement;
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
-    keys.add(e.key.toLowerCase());
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
+    const k = e.key === ' ' ? 'space' : e.key.toLowerCase();
+    if (k === 'space' && local.ready) e.preventDefault(); // pas de clic involontaire sur un bouton
+    keys.add(k);
   });
-  addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+  addEventListener('keyup', (e) => keys.delete(e.key === ' ' ? 'space' : e.key.toLowerCase()));
   addEventListener('blur', () => keys.clear());
 }
 
-/** Déplace le diplomate (ZQSD/WASD/flèches ou clic au sol), suit avec la caméra, envoie la position. */
+const GRAVITY = 14;
+const JUMP_V = 4.6;
+
+/** Déplace le diplomate au clavier (ZQSD/WASD/flèches, Maj pour courir, Espace pour sauter),
+ *  s'arrête net devant un espace fermé, suit avec la caméra et envoie la position. */
 export function LocalDiplomatController({ active, bounds }: { active: boolean; bounds?: { w: number; d: number } }) {
   const { camera, controls } = useThree() as unknown as { camera: THREE.PerspectiveCamera; controls: { target: THREE.Vector3; update: () => void } | null };
   const lastSent = useRef(0);
-  const sentPos = useRef({ x: NaN, z: NaN, rot: NaN });
-  const prevTarget = useRef(new THREE.Vector3());
+  const sentPos = useRef({ x: NaN, z: NaN, rot: NaN, y: NaN });
   const init = useRef(false);
 
-  useFrame((_, dt) => {
+  useFrame((_, rawDt) => {
     if (!active || !local.ready) { init.current = false; return; }
-    const speed = (keys.has('shift') ? 4.2 : 2.4) * Math.min(dt, 0.05);
-    // direction relative à la caméra
-    const fwd = new THREE.Vector3();
-    camera.getWorldDirection(fwd);
-    fwd.y = 0; fwd.normalize();
-    const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
-    const mv = new THREE.Vector3();
-    if (keys.has('z') || keys.has('w') || keys.has('arrowup')) mv.add(fwd);
-    if (keys.has('s') || keys.has('arrowdown')) mv.sub(fwd);
-    if (keys.has('d') || keys.has('arrowright')) mv.add(right);
-    if (keys.has('q') || keys.has('a') || keys.has('arrowleft')) mv.sub(right);
-    if (mv.lengthSq() > 0) {
-      local.target = null;
-      mv.normalize().multiplyScalar(speed);
-    } else if (local.target) {
-      const dx = local.target.x - local.x, dz = local.target.z - local.z;
-      const d = Math.hypot(dx, dz);
-      if (d < 0.05) local.target = null;
-      else mv.set(dx, 0, dz).multiplyScalar(Math.min(speed, d) / d);
-    }
-    if (mv.lengthSq() > 0) {
-      local.x += mv.x; local.z += mv.z;
-      if (bounds) {
-        local.x = Math.max(-bounds.w / 2 + 0.4, Math.min(bounds.w / 2 - 0.4, local.x));
-        local.z = Math.max(-bounds.d / 2 + 0.4, Math.min(bounds.d / 2 + 0.6, local.z));
+    const dt = Math.min(rawDt, 0.05);
+    const fl = local.flight;
+    if (fl) {
+      // vol de retour : pas de contrôle, la caméra suit l'avion
+      const t = Math.min(1, (performance.now() - fl.start) / FLIGHT_MS);
+      const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      local.x = fl.fx + (fl.tx - fl.fx) * e; local.z = fl.fz + (fl.tz - fl.fz) * e;
+      local.rot = Math.atan2(fl.tx - fl.fx, fl.tz - fl.fz);
+      if (t >= 1) { local.flight = null; local.x = fl.tx; local.z = fl.tz; }
+    } else {
+      const speed = (keys.has('shift') ? 4.2 : 2.4) * dt;
+      // direction relative à la caméra
+      const fwd = new THREE.Vector3();
+      camera.getWorldDirection(fwd);
+      fwd.y = 0; fwd.normalize();
+      const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+      const mv = new THREE.Vector3();
+      if (keys.has('z') || keys.has('w') || keys.has('arrowup')) mv.add(fwd);
+      if (keys.has('s') || keys.has('arrowdown')) mv.sub(fwd);
+      if (keys.has('d') || keys.has('arrowright')) mv.add(right);
+      if (keys.has('q') || keys.has('a') || keys.has('arrowleft')) mv.sub(right);
+      if (mv.lengthSq() > 0) {
+        mv.normalize().multiplyScalar(speed);
+        local.rot = Math.atan2(mv.x, mv.z);
+        let nx = local.x + mv.x, nz = local.z + mv.z;
+        if (bounds) {
+          nx = Math.max(-bounds.w / 2 + 0.4, Math.min(bounds.w / 2 - 0.4, nx));
+          nz = Math.max(-bounds.d / 2 + 0.4, Math.min(bounds.d / 2 + 0.6, nz));
+          local.x = nx; local.z = nz;
+        } else if (local.canEnter(nx, nz)) {
+          local.x = nx; local.z = nz;
+        } else {
+          // on glisse le long de la frontière fermée, sinon on reste planté devant
+          if (local.canEnter(nx, local.z)) local.x = nx;
+          else if (local.canEnter(local.x, nz)) local.z = nz;
+          local.onBlocked(nx, nz);
+        }
       }
-      local.rot = Math.atan2(mv.x, mv.z);
+      // saut
+      const onGround = local.y <= 0.0001;
+      if (keys.has('space') && onGround) local.vy = JUMP_V;
+      if (!onGround || local.vy > 0) {
+        local.vy -= GRAVITY * dt;
+        local.y = Math.max(0, local.y + local.vy * dt);
+        if (local.y === 0) local.vy = 0;
+      }
     }
     const now = performance.now();
     const s = sentPos.current;
-    if (now - lastSent.current > 90 && (s.x !== local.x || s.z !== local.z || s.rot !== local.rot)) {
+    const y = Math.round(local.y * 20) / 20;
+    if (!fl && now - lastSent.current > 90 && (s.x !== local.x || s.z !== local.z || s.rot !== local.rot || s.y !== y)) {
       lastSent.current = now;
-      sentPos.current = { x: local.x, z: local.z, rot: local.rot };
-      socket.emit('avatar:move', { x: local.x, z: local.z, rot: local.rot });
+      sentPos.current = { x: local.x, z: local.z, rot: local.rot, y };
+      socket.emit('avatar:move', { x: local.x, z: local.z, rot: local.rot, y });
     }
     // caméra : la cible suit le diplomate, la caméra garde son décalage
     if (controls) {
-      const y = bounds ? 0.6 : groundAt(local.x, local.z) + 0.5;
-      const target = new THREE.Vector3(local.x, y, local.z);
+      const gy = bounds ? 0.6 : groundAt(local.x, local.z) + 0.5 + (fl ? 1.6 : 0);
+      const target = new THREE.Vector3(local.x, gy, local.z);
       if (!init.current) {
         init.current = true;
-        prevTarget.current.copy(controls.target);
         const offset = bounds ? new THREE.Vector3(0, 6, 8) : new THREE.Vector3(0, 3.2, 4.2);
         camera.position.copy(target).add(offset);
         controls.target.copy(target);
-        prevTarget.current.copy(target);
       } else {
         const nt = controls.target.clone().lerp(target, Math.min(1, dt * 8));
         camera.position.add(nt.clone().sub(controls.target));

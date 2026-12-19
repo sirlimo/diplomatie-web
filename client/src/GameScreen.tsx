@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  EMOTES, PALACE_FLOORS, PALACE_ITEMS, PALACE_WALLS, PALACE_XZ, POWER_INFO, PROV, adjustmentCounts, phaseLabel,
+  EMOTES, PALACE_FLOORS, PALACE_ITEMS, PALACE_WALLS, PALACE_XZ, POWER_INFO, PROV, adjustmentCounts, canReachProvince, locName, phaseLabel, provOf, provinceAt, zoneOwner,
   type Avatar, type FeedItem, type Order, type PalaceConfig, type PalaceItem, type PhaseRecord, type Power, type PresencePayload,
 } from '@diplo/shared';
 import { call, socket, type GameView, type Me } from './api';
@@ -8,6 +8,7 @@ import { Board3D, type ArrowSpec } from './three/Board3D';
 import { clickProvince, emptyEditor, highlights, setOrder, type Editor } from './orderEditor';
 import { HistoryTab, JournalTab, OrdersTab, PowersTab, SeatPicker } from './panels/OrderPanels';
 import { DiplomacyPanel } from './panels/DiplomacyPanel';
+import { VoiceWidget } from './panels/VoiceWidget';
 import { local } from './localDiplomat';
 import { voice } from './voice';
 
@@ -42,6 +43,10 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [knocks, setKnocks] = useState<{ from: Power; name: string }[]>([]);
   const [blocked, setBlocked] = useState<Power | null>(null);
+  const blockedAsked = useRef<Power | null>(null);
+  const animQueue = useRef<PhaseRecord[]>([]);
+  const animBusy = useRef(false);
+  const orderKeys = useRef<(e: KeyboardEvent) => void>(() => {});
   const [palacePrompt, setPalacePrompt] = useState<Power | null>(null);
   const [cinema, setCinema] = useState<number | null>(null);
   const [micOn, setMicOn] = useState(false);
@@ -65,23 +70,30 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
       if (e.gameId !== id) return;
       setReplay(null);
       setCinema(null);
-      setAnim({ record: e.record, key: Date.now() });
+      // les phases résolues coup sur coup (ex. automne puis hiver joué par les bots) passent l'une après l'autre
+      if (animBusy.current) animQueue.current.push(e.record);
+      else { animBusy.current = true; setAnim({ record: e.record, key: Date.now() }); }
     };
     const onPresence = (p: PresencePayload) => {
       setPresence(p);
       const mine = p.avatars.find((a) => a.sid === socket.id);
       voice.update(p.avatars, socket.id ?? '');
       if (mine && (!local.ready || mine.place !== lastPlace.current)) {
-        local.x = mine.x; local.z = mine.z; local.rot = mine.rot; local.place = mine.place; local.target = null;
+        local.x = mine.x; local.z = mine.z; local.rot = mine.rot; local.place = mine.place; local.y = 0; local.vy = 0;
         local.ready = true;
         lastPlace.current = mine.place;
       }
     };
     const onBlocked = (b: { owner: Power; x: number; z: number }) => {
-      local.x = b.x; local.z = b.z; local.target = null;
+      // rare : le serveur a refusé un pas que l'écran croyait permis
+      local.x = b.x; local.z = b.z;
       setBlocked(b.owner);
     };
-    const onTeleport = (t: { x: number; z: number; reason: string }) => { local.x = t.x; local.z = t.z; local.target = null; toast(t.reason); };
+    const onTeleport = (t: { x: number; z: number; reason: string; flight?: { fx: number; fz: number } }) => {
+      if (t.flight) local.flight = { fx: t.flight.fx, fz: t.flight.fz, tx: t.x, tz: t.z, start: performance.now() };
+      local.x = t.flight ? t.flight.fx : t.x; local.z = t.flight ? t.flight.fz : t.z; local.y = 0; local.vy = 0;
+      toast(t.reason);
+    };
     const onFeed = (f: { gameId: string; item: FeedItem }) => {
       if (f.gameId !== id) return;
       if (f.item.to && !(myPowerRef.current && f.item.to.includes(myPowerRef.current))) return;
@@ -136,6 +148,7 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
       if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') return;
       if (e.key === 'Tab' && game?.myPower && game.status !== 'lobby') { e.preventDefault(); setMode((m) => (m === 'orders' ? 'diplomat' : 'orders')); }
       if (mode === 'diplomat' && /^[1-8]$/.test(e.key)) socket.emit('avatar:emote', { kind: EMOTES[+e.key - 1].kind });
+      if (mode === 'orders') orderKeys.current(e);
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
@@ -166,12 +179,47 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
     if (r.order) push(setOrder(draft, r.order));
   };
 
+  /** Clic droit sur une unité, avec une de ses unités sélectionnée : soutien rapide.
+   *  Si l'unité soutenue est à soi et a déjà un ordre d'avancer, on soutient ce mouvement. */
+  const onRightClick = (prov: string) => {
+    if (!canOrder || !my || state.phase !== 'M' || !editor.sel) return;
+    const u = state.units.find((x) => x.loc === editor.sel);
+    const target = state.units.find((x) => provOf(x.loc) === prov);
+    if (!u || !target || target === u) return;
+    const planned = draft.find((o) => o.type === 'M' && provOf(o.loc) === prov);
+    const to = planned && planned.type === 'M' ? provOf(planned.to) : undefined;
+    const dest = to ?? prov;
+    if (!canReachProvince(u.type, u.loc, dest)) {
+      toast(`${u.type === 'A' ? "L'armée" : 'La flotte'} de ${locName(u.loc)} ne peut pas soutenir vers ${PROV[dest].name} (pas adjacente).`);
+      return;
+    }
+    push(setOrder(draft, to ? { type: 'S', loc: u.loc, target: prov, to } : { type: 'S', loc: u.loc, target: prov }));
+    setEditor(emptyEditor);
+  };
+
+  const selUnit = state.phase === 'M' && editor.sel ? state.units.find((u) => u.loc === editor.sel) : undefined;
+  const canConvoy = !!selUnit && selUnit.type === 'F' && PROV[provOf(selUnit.loc)].type === 'sea';
+  // Raccourcis de la vue Ordres : T tenir, A avancer, S soutenir, C convoyer, Échap annuler
+  orderKeys.current = (e) => {
+    if (e.key === 'Escape') { setEditor(emptyEditor); return; }
+    if (!canOrder || !selUnit) return;
+    const k = e.key.toLowerCase();
+    if (k === 't' || k === 'h') { push(setOrder(draft, { type: 'H', loc: selUnit.loc })); setEditor(emptyEditor); }
+    else if (k === 'a' || k === 'm') setEditor({ sel: selUnit.loc, mode: 'move' });
+    else if (k === 's') setEditor({ sel: selUnit.loc, mode: 'support' });
+    else if (k === 'c' && canConvoy) setEditor({ sel: selUnit.loc, mode: 'convoy' });
+  };
+  const stepHint = !selUnit ? '' : editor.mode === 'move'
+    ? 'Clique la case où aller (ou l\'unité pour tenir). Clic droit sur une autre unité : la soutenir.'
+    : editor.mode === 'support'
+      ? (editor.supTarget ? `Soutien à ${PROV[editor.supTarget].name} : clique sa destination, ou l'unité elle-même pour la soutenir sur place.` : 'Clique l\'unité à soutenir (la tienne ou une autre).')
+      : (editor.supTarget ? 'Clique la côte où débarquer l\'armée.' : 'Clique l\'armée à transporter.');
+
   const onPalaceClick = (p: Power) => {
     if (effMode !== 'diplomat' || !my) return;
     const [px, pz] = PALACE_XZ[p];
     if (Math.hypot(local.x - px, local.z - pz) > 2.5) {
-      local.target = { x: px + 0.6, z: pz + 0.7 };
-      toast(`Ton diplomate se rend au palais de ${POWER_INFO[p].name}. Clique encore une fois arrivé.`);
+      toast(`Approche ton diplomate du palais de ${POWER_INFO[p].name} (ZQSD) pour y entrer.`);
       return;
     }
     const allowed = p === my || game.social?.spaces[p]?.allowed.includes(my);
@@ -182,6 +230,7 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
   const startCinema = () => {
     if (!game.history.length) return;
     setReplay(null);
+    animQueue.current = []; animBusy.current = true;
     setCinema(0);
     setAnim({ record: game.history[0], key: Date.now() });
   };
@@ -190,9 +239,12 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
       const next = cinema + 1;
       if (next < game.history.length) {
         setTimeout(() => { setCinema(next); setAnim({ record: game.history[next], key: Date.now() }); }, 900);
-      } else { setCinema(null); setAnim(null); }
+      } else { setCinema(null); setAnim(null); animBusy.current = false; }
       return;
     }
+    const next = animQueue.current.shift();
+    if (next) { setAnim({ record: next, key: Date.now() }); return; }
+    animBusy.current = false;
     setAnim(null);
   };
 
@@ -206,9 +258,28 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
       return { order: o, power: my, unitType: o.type === 'B' ? o.unit : u?.type };
     }) : [];
   const hl = canOrder && my && effMode === 'orders' ? highlights(state, my, editor) : [];
+  // aperçu : flèche en pointillés vers la case survolée
+  if (canOrder && my && editor.sel && editor.mode === 'move' && hover && hl.includes(hover) && hover !== provOf(editor.sel) && (state.phase === 'M' || state.phase === 'R')) {
+    const u = state.units.find((x) => x.loc === editor.sel) ?? state.dislodged.find((d) => d.unit.loc === editor.sel)?.unit;
+    if (u) arrows.push({ order: { type: 'M', loc: u.loc, to: hover }, power: my, unitType: u.type, preview: true });
+  }
   const timeLeft = game.deadlineAt ? Math.max(0, game.deadlineAt - now) : null;
   const closed = Object.fromEntries(Object.entries(game.social?.spaces ?? {}).map(([p, r]) => [p, r.closed])) as Partial<Record<Power, boolean>>;
 
+  // Collisions côté écran : on s'arrête net devant un espace fermé, sans aller-retour avec le serveur.
+  local.canEnter = (x, z) => {
+    if (!my || local.place !== 'map') return true;
+    const prov = provinceAt(x, z);
+    const owner = prov ? zoneOwner(state, prov) : null;
+    if (!owner || owner === my) return true;
+    const rules = game.social?.spaces[owner];
+    return !rules?.closed || rules.allowed.includes(my);
+  };
+  local.onBlocked = (x, z) => {
+    const prov = provinceAt(x, z);
+    const owner = prov ? zoneOwner(state, prov) : null;
+    if (owner && blockedAsked.current !== owner) { blockedAsked.current = owner; setBlocked(owner); }
+  };
   return (
     <div className={`game mode-${effMode}`}>
       {clouds > 0 && <div key={clouds} className="clouds" aria-hidden><i /><i /><i /><i /><i /><i /></div>}
@@ -219,11 +290,11 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
           highlights={anim ? [] : hl}
           selected={effMode === 'orders' ? editor.sel : undefined}
           onProvinceClick={onClick}
+          onProvinceRightClick={onRightClick}
           onHover={setHover}
           anim={anim}
           onAnimDone={onAnimDone}
           mode={effMode}
-          onZoomMode={canDiplomat && cinema === null ? setMode : undefined}
           cinematic={cinema !== null}
           avatars={presence.avatars}
           mySid={socket.id}
@@ -244,7 +315,7 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
           <span>{replayRecord ? `Historique · ${phaseLabel(replayRecord.state)}` : phaseLabel(state)}</span>
         </div>
         {canDiplomat && (
-          <div className="mode-switch" title="Zoome sur la carte pour prendre ton diplomate, dézoome pour les ordres (ou touche Tab)">
+          <div className="mode-switch" title="Touche Tab pour basculer">
             <button className={effMode === 'orders' ? 'on' : ''} onClick={() => setMode('orders')}>🗺️ Ordres</button>
             <button className={effMode === 'diplomat' ? 'on' : ''} onClick={() => setMode('diplomat')}>🎩 Diplomate</button>
           </div>
@@ -256,7 +327,7 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
       </header>
 
       {anim && <div className="resolving">{cinema !== null ? '🎬 ' : '⚔️ '}{phaseLabel(anim.record.state)}</div>}
-      {cinema !== null && <button className="btn ghost cinema-stop" onClick={() => { setCinema(null); setAnim(null); }}>Arrêter le replay</button>}
+      {cinema !== null && <button className="btn ghost cinema-stop" onClick={() => { setCinema(null); setAnim(null); animBusy.current = false; animQueue.current = []; }}>Arrêter le replay</button>}
       {hover && effMode === 'orders' && (
         <div className="hover-tip">{PROV[hover].name}{PROV[hover].sc ? ' ★' : ''}{state.centers[hover] ? ` · ${POWER_INFO[state.centers[hover]].name}` : ''}</div>
       )}
@@ -312,9 +383,7 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
       {effMode === 'diplomat' && (
         <div className="dock">
           <div className="dock-row">
-            <button className={`mic ${micOn ? 'on' : ''}`} onClick={() => (micOn ? voice.disable() : voice.enable().catch((e) => toast(`Micro indisponible : ${e.message}`)))}>
-              {micOn ? '🎙️ Micro ouvert' : '🔇 Micro coupé'}
-            </button>
+
             <div className="emotes">
               {EMOTES.map((e, i) => (
                 <button key={e.kind} title={`${e.label} (${i + 1})`} onClick={() => socket.emit('avatar:emote', { kind: e.kind })}>{e.icon}</button>
@@ -322,12 +391,27 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
             </div>
           </div>
           {!inPalace && <NearPalace onEnter={onPalaceClick} />}
-          <Nearby avatars={presence.avatars} />
-          <p className="dock-hint">ZQSD ou flèches pour marcher (Maj pour courir) · clic pour aller quelque part · clic sur un palais pour y entrer · dézoome (molette) ou Tab pour revenir aux ordres</p>
+          <p className="dock-hint">ZQSD ou flèches pour marcher (Maj pour courir) · Espace pour sauter · clic sur un palais proche pour y entrer · Tab ou 🗺️ Ordres pour revenir à la carte</p>
         </div>
       )}
 
-      {canDiplomat && effMode === 'orders' && cinema === null && !anim && <div className="zoom-hint">🔍 Zoome sur la carte pour prendre ton diplomate</div>}
+      {effMode === 'orders' && canOrder && selUnit && (
+        <div className="order-bar">
+          <div className="order-bar-head">
+            <strong>{selUnit.type === 'A' ? '🪖 Armée' : '⚓ Flotte'} · {locName(selUnit.loc)}</strong>
+            <span>{stepHint}</span>
+          </div>
+          <div className="order-bar-actions">
+            <button className={editor.mode === 'move' ? 'on' : ''} onClick={() => setEditor({ sel: selUnit.loc, mode: 'move' })}>➜ Avancer <kbd>A</kbd></button>
+            <button onClick={() => { push(setOrder(draft, { type: 'H', loc: selUnit.loc })); setEditor(emptyEditor); }}>🛡 Tenir <kbd>T</kbd></button>
+            <button className={editor.mode === 'support' ? 'on' : ''} onClick={() => setEditor({ sel: selUnit.loc, mode: 'support' })}>🤝 Soutenir <kbd>S</kbd></button>
+            {canConvoy && <button className={editor.mode === 'convoy' ? 'on' : ''} onClick={() => setEditor({ sel: selUnit.loc, mode: 'convoy' })}>⛵ Convoyer <kbd>C</kbd></button>}
+            <button className="ghost" onClick={() => setEditor(emptyEditor)}>Annuler <kbd>Échap</kbd></button>
+          </div>
+        </div>
+      )}
+
+      {canDiplomat && <VoiceWidget toast={toast} />}
 
       <div className="toasts">
         {toasts.map((t) => <div key={t.id} className={`toast ${t.kind ?? ''}`}>{t.text}</div>)}
@@ -346,11 +430,11 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
         <div className="prompt">
           <p>🔒 {blocked ? <>Les frontières de <strong>{POWER_INFO[blocked].name}</strong> sont fermées.</> : <>Le palais de <strong>{POWER_INFO[palacePrompt!].name}</strong> est privé.</>}</p>
           <div className="row-end">
-            <button className="btn ghost" onClick={() => { setBlocked(null); setPalacePrompt(null); }}>Laisser tomber</button>
+            <button className="btn ghost" onClick={() => { setBlocked(null); setPalacePrompt(null); setTimeout(() => { blockedAsked.current = null; }, 4000); }}>Laisser tomber</button>
             <button className="btn" onClick={() => {
               const owner = (blocked ?? palacePrompt)!;
               call('space:knock', { owner }).then(() => toast(`Tu frappes à la porte de ${POWER_INFO[owner].name}…`)).catch((e) => toast(e.message));
-              setBlocked(null); setPalacePrompt(null);
+              setBlocked(null); setPalacePrompt(null); setTimeout(() => { blockedAsked.current = null; }, 4000);
             }}>Frapper à la porte</button>
           </div>
         </div>

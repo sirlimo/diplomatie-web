@@ -22,6 +22,10 @@ class Voice {
   private mySid = '';
   private speaking = false;
   enabled = false;
+  /** Sourdine : on n'entend plus personne. */
+  deafened = false;
+  micId = localStorage.getItem('voice.mic') ?? '';
+  outId = localStorage.getItem('voice.out') ?? '';
   listeners = new Set<() => void>();
 
   constructor() {
@@ -34,16 +38,67 @@ class Voice {
 
   async enable() {
     if (this.enabled) return;
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    await this.openMic();
+    this.enabled = true;
+    for (const p of this.peers.values()) p.sending = false; // forcer la réévaluation
+    this.tick();
+    this.emit();
+  }
+
+  private async openMic() {
+    const constraints: MediaTrackConstraints = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+    if (this.micId) constraints.deviceId = { exact: this.micId };
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({ audio: constraints });
+    } catch (e) {
+      if (!this.micId) throw e;
+      // le micro choisi a disparu : on reprend celui par défaut
+      this.micId = '';
+      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    }
     this.track = this.stream.getAudioTracks()[0];
     const ctx = new AudioContext();
     const src = ctx.createMediaStreamSource(this.stream);
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 512;
     src.connect(this.analyser);
-    this.enabled = true;
-    for (const p of this.peers.values()) p.sending = false; // forcer la réévaluation
-    this.tick();
+  }
+
+  /** Liste des micros et des sorties audio (les noms n'apparaissent qu'après l'autorisation du micro). */
+  async devices(): Promise<{ inputs: MediaDeviceInfo[]; outputs: MediaDeviceInfo[] }> {
+    const all = await navigator.mediaDevices.enumerateDevices();
+    return { inputs: all.filter((d) => d.kind === 'audioinput'), outputs: all.filter((d) => d.kind === 'audiooutput') };
+  }
+
+  /** Change de micro, à chaud si le micro est ouvert. */
+  async setMic(id: string) {
+    this.micId = id;
+    localStorage.setItem('voice.mic', id);
+    if (!this.enabled) { this.emit(); return; }
+    this.track?.stop();
+    await this.openMic();
+    for (const p of this.peers.values()) if (p.sending && p.sender) await p.sender.replaceTrack(this.track).catch(() => {});
+    this.emit();
+  }
+
+  /** Change de sortie audio (casque, haut-parleurs…) quand le navigateur le permet. */
+  async setOutput(id: string) {
+    this.outId = id;
+    localStorage.setItem('voice.out', id);
+    for (const p of this.peers.values()) await this.applySink(p.audio);
+    this.emit();
+  }
+
+  get canChooseOutput() { return typeof (HTMLMediaElement.prototype as { setSinkId?: unknown }).setSinkId === 'function'; }
+
+  private async applySink(audio: HTMLAudioElement) {
+    const a = audio as HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
+    if (a.setSinkId) await a.setSinkId(this.outId).catch(() => {});
+  }
+
+  setDeafened(on: boolean) {
+    this.deafened = on;
+    for (const p of this.peers.values()) p.audio.muted = on;
     this.emit();
   }
 
@@ -116,6 +171,8 @@ class Voice {
     const pc = new RTCPeerConnection(ICE);
     const audio = new Audio();
     audio.autoplay = true;
+    audio.muted = this.deafened;
+    if (this.outId) void this.applySink(audio);
     pc.ontrack = (e) => { audio.srcObject = e.streams[0] ?? new MediaStream([e.track]); audio.play().catch(() => {}); };
     pc.onicecandidate = (e) => { if (e.candidate) socket.emit('rtc:signal', { to: sid, data: { ice: e.candidate.toJSON() } }); };
     pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') this.drop(sid); };

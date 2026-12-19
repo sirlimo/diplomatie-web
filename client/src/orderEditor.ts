@@ -81,7 +81,8 @@ export function clickProvince(state: GameState, power: Power, ed: Editor, prov: 
         if (opts.length > 1) return { editor: { ...ed, coastChoice: { loc: u.loc, options: opts, kind: 'M' } } };
       }
       if (own && own.power === power) return { editor: { mode: 'move', sel: own.loc } };
-      return { editor: ed };
+      // clic hors de portée : on désélectionne
+      return { editor: emptyEditor };
     }
     if (ed.mode === 'support') {
       if (!ed.supTarget) {

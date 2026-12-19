@@ -4,7 +4,6 @@
 // sont attribuées à la graine la plus proche *en restant sur terre* (ou en mer), ce qui respecte les côtes.
 import fs from 'node:fs';
 import { contours } from 'd3-contour';
-import simplify from 'simplify-js';
 
 const [, , landPath, outPath, debugPath] = process.argv;
 const RES = 0.2; // degrés par cellule
@@ -44,7 +43,7 @@ const LAND = {
   lvn: [[25.0, 57.0], [27.5, 55.2], [23.0, 56.5]],
   war: [[20.8, 52.1]],
   ukr: [[29.5, 49.8], [34.5, 49.5], [26.0, 50.5]],
-  sev: [[36.0, 46.5], [42.0, 47.0], [45.5, 44.8], [34.0, 45.0], [40.0, 45.5]],
+  sev: [[34.3, 45.2], [36.5, 47.3], [42.0, 47.0], [45.5, 44.8], [40.0, 45.5]],
   gal: [[23.6, 49.4], [25.5, 48.5]],
   boh: [[14.5, 49.8], [16.5, 49.4]],
   vie: [[16.0, 47.7], [14.2, 47.3]],
@@ -56,7 +55,7 @@ const LAND = {
   tus: [[11.0, 43.4]],
   rom: [[12.8, 42.0]],
   apu: [[16.2, 41.0], [15.2, 41.7]],
-  nap: [[15.6, 39.6], [14.2, 37.5], [16.2, 38.6]],
+  nap: [[16.2, 39.3], [14.2, 37.5], [16.2, 38.6]],
   ser: [[20.6, 43.8]],
   alb: [[19.9, 41.2]],
   gre: [[21.9, 39.2], [22.3, 37.5], [23.5, 40.6]],
@@ -189,26 +188,181 @@ for (const [id, seeds] of Object.entries(SEA)) { const o = ids.push(id) - 1; for
 grow(landSeeds, true);
 grow(seaSeeds, false);
 
-if (debugPath) fs.writeFileSync(debugPath, JSON.stringify({ W, H, ids, owner: Array.from(owner), land: Array.from(land) }));
 
-// --- 3. Contours ---
-const toXY = ([gx, gy]) => proj(LON0 + gx * RES, LAT0 + gy * RES);
-function regionPolys(o) {
-  const vals = new Float64Array(W * H);
-  let count = 0;
-  for (let i = 0; i < W * H; i++) if (owner[i] === o) { vals[i] = 1; count++; }
-  if (!count) return [];
-  const mp = contours().size([W, H]).thresholds([0.5])(vals)[0];
-  const out = [];
-  for (const poly of mp.coordinates) {
-    const rings = poly.map((ring) => simplify(ring.map(([x, y]) => ({ x, y })), 0.35, true).map((p) => toXY([p.x, p.y])));
-    // ignorer les îlots minuscules
-    const area = Math.abs(rings[0].reduce((a, p, i) => { const q = rings[0][(i + 1) % rings[0].length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
-    if (area < 0.08 || rings[0].length < 4) continue;
-    out.push(rings.filter((r) => r.length >= 4));
+// --- 3. Nettoyage : îlots minuscules et petites enclaves rattachés au voisin majoritaire ---
+const lab = Int16Array.from(owner);
+const MIN_CELLS = 8;
+function components(fn) {
+  const seen = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) {
+    if (seen[i]) continue;
+    const l = lab[i];
+    const comp = [i]; seen[i] = 1;
+    for (let k = 0; k < comp.length; k++) {
+      const c = comp[k], x = c % W, y = (c / W) | 0;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const xx = x + dx, yy = y + dy;
+        if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+        const j = yy * W + xx;
+        if (!seen[j] && lab[j] === l) { seen[j] = 1; comp.push(j); }
+      }
+    }
+    fn(l, comp);
   }
+}
+for (let pass = 0; pass < 4; pass++) {
+  let changed = 0;
+  components((l, comp) => {
+    const small = l === -1 ? comp.length < 600 : comp.length < MIN_CELLS;
+    if (!small) return;
+    const votes = new Map();
+    for (const c of comp) {
+      const x = c % W, y = (c / W) | 0;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const xx = x + dx, yy = y + dy;
+        if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+        const n = lab[yy * W + xx];
+        if (n !== l && n !== -1) votes.set(n, (votes.get(n) ?? 0) + 1);
+      }
+    }
+    if (!votes.size) return;
+    const best = [...votes.entries()].sort((p, q) => q[1] - p[1] || p[0] - q[0])[0][0];
+    for (const c of comp) lab[c] = best;
+    changed++;
+  });
+  if (!changed) break;
+}
+
+// --- 4. Contours partagés : les frontières sont des arcs communs, simplifiés une seule fois ---
+// Les sommets sont les coins de la grille (gx ∈ [0, W], gy ∈ [0, H]) ; une cellule (x, y) couvre [x, x+1] × [y, y+1].
+const L = (x, y) => (x < 0 || y < 0 || x >= W || y >= H ? -2 : lab[y * W + x]);
+const vkey = (gx, gy) => gy * (W + 1) + gx;
+const vxy = (k) => [k % (W + 1), Math.floor(k / (W + 1))];
+/** Sommet « fixe » : au moins 3 territoires s'y touchent, ou 2 en damier. */
+function isJunction(k) {
+  const [gx, gy] = vxy(k);
+  const a = L(gx - 1, gy - 1), b = L(gx, gy - 1), c = L(gx - 1, gy), d = L(gx, gy);
+  const n = new Set([a, b, c, d]).size;
+  return n >= 3 || (n === 2 && a === d && b === c && a !== b);
+}
+function ringsOf(o) {
+  // arêtes orientées, territoire à gauche (sens trigonométrique, lat vers le haut)
+  const out = new Map();
+  const add = (k1, k2) => { if (!out.has(k1)) out.set(k1, []); out.get(k1).push(k2); };
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    if (lab[y * W + x] !== o) continue;
+    if (L(x, y - 1) !== o) add(vkey(x, y), vkey(x + 1, y));
+    if (L(x + 1, y) !== o) add(vkey(x + 1, y), vkey(x + 1, y + 1));
+    if (L(x, y + 1) !== o) add(vkey(x + 1, y + 1), vkey(x, y + 1));
+    if (L(x - 1, y) !== o) add(vkey(x, y + 1), vkey(x, y));
+  }
+  const rings = [];
+  for (const start of out.keys()) {
+    while (out.get(start)?.length) {
+      const ring = [start];
+      let prev = start, cur = out.get(start).pop();
+      while (cur !== start) {
+        ring.push(cur);
+        const nexts = out.get(cur);
+        let pick = 0;
+        if (nexts.length > 1) {
+          // pincement en damier : on tourne à droite pour garder des anneaux simples
+          const [px, py] = vxy(prev), [cx_, cy_] = vxy(cur);
+          const dx = cx_ - px, dy = cy_ - py;
+          pick = nexts.findIndex((n) => { const [nx, ny] = vxy(n); return (nx - cx_) === dy && (ny - cy_) === -dx; });
+          if (pick < 0) pick = 0;
+        }
+        prev = cur;
+        cur = nexts.splice(pick, 1)[0];
+      }
+      rings.push(ring);
+    }
+  }
+  return rings;
+}
+function dp(pts, tol) {
+  if (pts.length <= 2) return pts;
+  const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+  const stack = [[0, pts.length - 1]];
+  while (stack.length) {
+    const [i, j] = stack.pop();
+    const [ax, ay] = pts[i], [bx, by] = pts[j];
+    const len = Math.hypot(bx - ax, by - ay);
+    let best = -1, bd = 0;
+    for (let k = i + 1; k < j; k++) {
+      // boucle (extrémités confondues) : distance au point de départ
+      const d = len < 1e-9 ? Math.hypot(pts[k][0] - ax, pts[k][1] - ay)
+        : Math.abs((bx - ax) * (ay - pts[k][1]) - (ax - pts[k][0]) * (by - ay)) / len;
+      if (d > bd + 1e-12) { bd = d; best = k; }
+    }
+    if (best > 0 && bd > tol) { keep[best] = 1; stack.push([i, best], [best, j]); }
+  }
+  return pts.filter((_, k) => keep[k]);
+}
+const TOL = 0.75; // en cellules
+/** Garde les extrémités et `m` points intermédiaires régulièrement espacés (déterministe). */
+function forceMid(pts, m) {
+  const out = [pts[0]];
+  for (let i = 1; i <= m; i++) out.push(pts[Math.round((i * (pts.length - 1)) / (m + 1))]);
+  out.push(pts[pts.length - 1]);
   return out;
 }
+const arcCache = new Map();
+function simplifyArc(keys) {
+  const n = keys.length;
+  const fwd = keys[0] !== keys[n - 1] ? keys[0] < keys[n - 1] : keys[1] < keys[n - 2];
+  const canon = fwd ? keys : [...keys].reverse();
+  const id = canon.join(',');
+  let res = arcCache.get(id);
+  if (!res) {
+    // ici x est compressé par cos(lat) pour simplifier dans l'espace affiché
+    const pts = canon.map((k) => { const [gx, gy] = vxy(k); return [gx * KX, gy, k]; });
+    let kept = dp(pts, TOL);
+    // jamais d'arc réduit à un segment : on garde au moins un point intermédiaire (deux pour une boucle)
+    if (kept.length < 3 && pts.length > 2) kept = dp(pts, 0).length > 2 ? forceMid(pts, canon[0] === canon[n - 1] ? 2 : 1) : kept;
+    res = kept.map((p) => p[2]);
+    arcCache.set(id, res);
+  }
+  return fwd ? res : [...res].reverse();
+}
+const ringArea = (r) => r.reduce((a, p, i) => { const q = r[(i + 1) % r.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0) / 2;
+function inside(pt, ring) {
+  let c = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i], [xj, yj] = ring[j];
+    if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+const toXY = (k) => { const [gx, gy] = vxy(k); return proj(LON0 + gx * RES, LAT0 + gy * RES); };
+function regionPolys(o) {
+  // classement sur les anneaux bruts (coordonnées de grille, exactes), simplification ensuite
+  const raw = ringsOf(o).map((ring) => ({ ring, pts: ring.map(vxy) }));
+  const outers = raw.filter((r) => ringArea(r.pts) > 0).map((r) => ({ ...r, holes: [] }));
+  for (const h of raw.filter((r) => ringArea(r.pts) < 0)) {
+    // un point juste à gauche (côté territoire) du milieu de la première arête du trou
+    const [ax, ay] = h.pts[0], [bx, by] = h.pts[1];
+    const pt = [(ax + bx) / 2 - (by - ay) * 0.25, (ay + by) / 2 + (bx - ax) * 0.25];
+    const host = outers.filter((r) => inside(pt, r.pts)).sort((p, q) => ringArea(p.pts) - ringArea(q.pts))[0];
+    if (host) host.holes.push(h);
+  }
+  const simplifyRing = (ring) => {
+    let fixed = ring.map((k, i) => (isJunction(k) ? i : -1)).filter((i) => i >= 0);
+    // anneau sans jonction (île entourée d'un seul voisin) : même point de départ vu des deux côtés
+    if (!fixed.length) fixed = [ring.reduce((bi, k, i) => (k < ring[bi] ? i : bi), 0)];
+    const out = [];
+    for (let f = 0; f < fixed.length; f++) {
+      const i = fixed[f], j = fixed[(f + 1) % fixed.length];
+      const seg = [];
+      for (let k = i; ; k = (k + 1) % ring.length) { seg.push(ring[k]); if (k === j && seg.length > 1) break; }
+      out.push(...simplifyArc(seg).slice(0, -1));
+    }
+    return out.map(toXY);
+  };
+  return outers.map((r) => [simplifyRing(r.ring), ...r.holes.map((h) => simplifyRing(h.ring))].filter((x) => x.length >= 3)).filter((p) => p.length && p[0].length >= 3);
+}
+
+if (debugPath) fs.writeFileSync(debugPath, JSON.stringify({ W, H, ids, owner: Array.from(lab), land: Array.from(land) }));
 
 const provinces = {};
 for (let o = 1; o < ids.length; o++) {

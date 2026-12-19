@@ -105,7 +105,7 @@ io.on('connection', (socket) => {
   // ----- Diplomatie incarnée -----
   socket.on('disconnect', () => hub.leave(socket));
   const quiet = <T>(event: string, fn: (p: T) => void) => socket.on(event, (p: T) => { try { fn(p); } catch { /* ignoré */ } });
-  quiet<{ x: number; z: number; rot: number }>('avatar:move', (p) => hub.move(socket, p));
+  quiet<{ x: number; z: number; rot: number; y?: number }>('avatar:move', (p) => hub.move(socket, p));
   quiet<{ kind: Parameters<SocialHub['emote']>[1] }>('avatar:emote', (p) => hub.emote(socket, p.kind));
   quiet<{ mic: boolean; speaking: boolean }>('voice:state', (p) => hub.voiceState(socket, p));
   socket.on('rtc:signal', async (p: { to: string; data: unknown }) => {

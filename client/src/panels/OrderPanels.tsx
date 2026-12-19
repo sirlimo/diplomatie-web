@@ -64,7 +64,7 @@ export function OrdersTab({ game, draft, editor, setEditor, canOrder, isReady, d
 
   const hint = (() => {
     if (state.phase === 'M') {
-      if (!editor.sel) return 'Clique sur une de tes unités.';
+      if (!editor.sel) return 'Clique sur une de tes unités pour lui donner un ordre. Astuce : unité sélectionnée + clic droit sur une autre = soutien.';
       if (editor.mode === 'move') return 'Clique sur la destination (ou sur l\'unité elle-même pour tenir). Une armée côtière peut viser une côte lointaine : elle passera par convoi.';
       if (editor.mode === 'support') return editor.supTarget ? 'Clique sur la destination de l\'unité soutenue (ou sur elle-même pour un soutien en tenue).' : 'Clique sur l\'unité à soutenir.';
       return editor.supTarget ? 'Clique sur la destination de l\'armée convoyée.' : 'Clique sur l\'armée à convoyer.';
@@ -82,17 +82,6 @@ export function OrdersTab({ game, draft, editor, setEditor, canOrder, isReady, d
     <div className="orders">
       <p className="hint">{hint}</p>
 
-      {state.phase === 'M' && editor.sel && selUnit && (
-        <div className="mode-bar">
-          {(['move', 'support', 'convoy'] as Mode[]).filter((m) => m !== 'convoy' || (selUnit.type === 'F' && PROV[provOf(selUnit.loc)].type === 'sea')).map((m) => (
-            <button key={m} className={editor.mode === m ? 'on' : ''} onClick={() => setEditor({ sel: editor.sel, mode: m })}>
-              {{ move: 'Déplacer', support: 'Soutenir', convoy: 'Convoyer' }[m]}
-            </button>
-          ))}
-          <button onClick={() => onOrder({ type: 'H', loc: selUnit.loc })}>Tenir</button>
-          <button className="ghost" onClick={() => setEditor(emptyEditor)}>Annuler</button>
-        </div>
-      )}
       {state.phase === 'R' && editor.sel && (
         <div className="mode-bar">
           <button onClick={() => onOrder({ type: 'D', loc: editor.sel! })}>Dissoudre</button>

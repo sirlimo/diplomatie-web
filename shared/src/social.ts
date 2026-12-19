@@ -113,6 +113,10 @@ export interface Avatar {
   place: Place;
   space: string; // 'map' | 'zone:FRA' | 'palace:FRA'
   emote?: { kind: EmoteKind; at: number };
+  /** Hauteur du saut (0 au sol). */
+  y?: number;
+  /** Retour en avion après une expulsion : de (fx, fz) vers (x, z), parti à `at`. */
+  flight?: { fx: number; fz: number; at: number };
   speaking?: boolean;
   mic?: boolean;
 }
@@ -124,3 +128,6 @@ export interface PresencePayload {
 
 /** Distance maximale d'écoute sur la carte (unités monde). */
 export const VOICE_RANGE = 6;
+
+/** Durée du vol de retour d'un diplomate expulsé (ms). */
+export const FLIGHT_MS = 4000;

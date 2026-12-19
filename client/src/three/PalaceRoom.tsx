@@ -166,7 +166,6 @@ export function PalaceRoom({ owner, config, avatars, mySid, editing, placing, on
   const onFloor = (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
     if (editing && placing) onPlace(e.point.x, e.point.z);
-    else local.target = { x: e.point.x, z: e.point.z };
   };
   return (
     <group>

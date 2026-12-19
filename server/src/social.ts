@@ -4,7 +4,7 @@ import type { Server, Socket } from 'socket.io';
 import {
   CAPITAL, PALACE_SIZE, PALACE_XZ, POWERS, POWER_INFO, PROV, VOICE_RANGE, defaultPalace, provinceAt, zoneOwner,
   type Avatar, type EmoteKind, type FeedItem, type PalaceConfig, type Pigeon, type Power, type PresencePayload, type Social, type Treaty,
-  EMOTES, PALACE_FLOORS, PALACE_ITEMS,
+  EMOTES, FLIGHT_MS, PALACE_FLOORS, PALACE_ITEMS,
 } from '@diplo/shared';
 import type { Game, GameManager } from './games';
 import type { User } from './store';
@@ -132,9 +132,11 @@ export class SocialHub {
     return { g, a };
   }
 
-  move(socket: Socket, p: { x: number; z: number; rot: number }) {
+  move(socket: Socket, p: { x: number; z: number; rot: number; y?: number }) {
     const { g, a } = this.me(socket);
     if (![p.x, p.z, p.rot].every(Number.isFinite)) return;
+    if (a.flight && now() - a.flight.at < FLIGHT_MS) return; // en plein vol de retour
+    a.y = Number.isFinite(p.y) ? Math.max(0, Math.min(3, p.y as number)) : 0;
     if (a.place === 'map') {
       const x = Math.max(-24, Math.min(25, p.x)), z = Math.max(-23, Math.min(22, p.z));
       const space = this.spaceOf(g, { x, z, place: 'map' });
@@ -197,9 +199,12 @@ export class SocialHub {
       const space = a.place === 'map' ? this.spaceOf(g, a) : a.place;
       if (!this.mayEnter(g, a.power, space)) {
         const [x, z] = PALACE_XZ[a.power];
-        a.place = 'map'; a.x = x + 0.8; a.z = z + 0.6;
+        // le diplomate expulsé rentre chez lui en avion
+        const from = a.place === 'map' ? { fx: a.x, fz: a.z } : { fx: PALACE_XZ[a.place.split(':')[1] as Power][0], fz: PALACE_XZ[a.place.split(':')[1] as Power][1] };
+        a.flight = { ...from, at: now() };
+        a.place = 'map'; a.x = x + 0.8; a.z = z + 0.6; a.y = 0;
         a.space = this.spaceOf(g, a);
-        this.io.to(sid).emit('avatar:teleport', { x: a.x, z: a.z, place: 'map', reason: 'Tu as été raccompagné à la frontière.' });
+        this.io.to(sid).emit('avatar:teleport', { x: a.x, z: a.z, place: 'map', flight: a.flight, reason: '✈️ Expulsé ! Ton diplomate rentre au pays en avion.' });
       } else a.space = space;
     }
     this.dirty.add(g.id);

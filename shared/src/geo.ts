@@ -74,24 +74,37 @@ export function surfaceAt(x: number, z: number): number {
 }
 
 const fleetCache = new Map<string, [number, number, number]>();
-/** Position d'une flotte : en mer, au large de sa côte (pas au milieu des terres). */
+/** Position d'une flotte : toujours dans sa propre case. En mer, au centre ; sur une côte,
+ *  au bord de l'eau du côté de la mer voisine (quitte à être un peu sur la terre). */
 export function fleetPos(loc: string): [number, number, number] {
   const prov = provOf(loc);
   if (PROV[prov]?.type === 'sea') return posOf(loc);
   const hit = fleetCache.get(loc);
   if (hit) return hit;
-  const [sx, , sz] = posOf(loc);
+  let [sx, , sz] = posOf(loc);
+  // côte multiple (ex. Espagne côte nord) : le point de départ peut être en mer, on le ramène dans la case
+  if (provinceAt(sx, sz) !== prov) {
+    found: for (let r = 0.1; r < 3; r += 0.1) for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      if (provinceAt(sx + Math.cos(a) * r, sz + Math.sin(a) * r) === prov) { sx += Math.cos(a) * r; sz += Math.sin(a) * r; break found; }
+    }
+  }
   const seas = new Set([...(FLEET_ADJ.get(loc) ?? [])].map(provOf).filter((p) => PROV[p]?.type === 'sea'));
-  let best: [number, number, number] = [sx, SEA_H, sz];
-  search: for (let r = 0.3; r < 5; r += 0.15) {
-    for (let i = 0; i < 32; i++) {
-      const a = (i / 32) * Math.PI * 2;
-      const x = sx + Math.cos(a) * r, z = sz + Math.sin(a) * r;
-      const q = provinceAt(x, z);
+  let best: [number, number, number] = [sx, LAND_H, sz];
+  search: for (let r = 0.15; r < 5; r += 0.1) {
+    for (let i = 0; i < 36; i++) {
+      const a = (i / 36) * Math.PI * 2;
+      const q = provinceAt(sx + Math.cos(a) * r, sz + Math.sin(a) * r);
       if (q && seas.has(q)) {
-        // s'éloigner un peu du rivage
-        const x2 = x + Math.cos(a) * 0.35, z2 = z + Math.sin(a) * 0.35;
-        best = provinceAt(x2, z2) && seas.has(provinceAt(x2, z2)!) ? [x2, SEA_H, z2] : [x, SEA_H, z];
+        // on recule vers l'intérieur jusqu'à être bien dans sa case
+        for (let back = 0.3; back <= r; back += 0.05) {
+          const x = sx + Math.cos(a) * (r - back), z = sz + Math.sin(a) * (r - back);
+          if (provinceAt(x, z) === prov && provinceAt(sx + Math.cos(a) * (r - back + 0.12), sz + Math.sin(a) * (r - back + 0.12)) === prov) {
+            best = [x, LAND_H, z];
+            break search;
+          }
+        }
+        best = [sx, LAND_H, sz];
         break search;
       }
     }
