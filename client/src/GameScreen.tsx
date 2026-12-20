@@ -13,6 +13,9 @@ import { VoiceWidget } from './panels/VoiceWidget';
 import { OpeningAssistant, PhaseTip } from './panels/Guide';
 import { local } from './localDiplomat';
 import { voice } from './voice';
+import { PressConference } from './panels/PressConference';
+import { defaultPuppet } from './carton/puppet';
+import type { PuppetCfg } from '@diplo/shared';
 
 type Tab = 'orders' | 'powers' | 'journal' | 'history';
 type ViewMode = 'orders' | 'diplomat';
@@ -22,7 +25,10 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
   const [game, setGame] = useState<GameView | null>(null);
   const [err, setErr] = useState('');
   const [anim, setAnim] = useState<{ record: PhaseRecord; key: number } | null>(null);
-  const [animScene, setAnimScene] = useState<{ i: number; n: number; scene: SeqScene } | null>(null);
+  const [animScene, setAnimScene] = useState<{ i: number; n: number; scene: SeqScene; turn: number | null } | null>(null);
+  const [studio, setStudio] = useState(false);
+  const [pressOn, setPressOn] = useState(() => localStorage.getItem('press.on') !== '0');
+  const rosterRef = useRef<PresencePayload['roster']>([]);
   const [draft, setDraft] = useState<Order[]>([]);
   const [editor, setEditor] = useState<Editor>(emptyEditor);
   const [hover, setHover] = useState<string | null>(null);
@@ -80,8 +86,9 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
     };
     const onPresence = (p: PresencePayload) => {
       setPresence(p);
+      rosterRef.current = p.roster ?? [];
       const mine = p.avatars.find((a) => a.sid === socket.id);
-      voice.update(p.avatars, socket.id ?? '');
+      voice.update(p.avatars, socket.id ?? '', p.roster);
       if (mine && (!local.ready || mine.place !== lastPlace.current)) {
         local.x = mine.x; local.z = mine.z; local.rot = mine.rot; local.place = mine.place; local.y = 0; local.vy = 0;
         local.ready = true;
@@ -145,6 +152,23 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
     }
   }, [game]);
 
+  // Personnage en carton : proposé dès qu'on a une puissance et pas encore de personnage
+  const later = (g: GameView) => `puppet.later.${g.id}${g.options?.sandbox ? '' : `.${g.myPower}`}`;
+  useEffect(() => {
+    if (!game?.myPower || game.puppets?.[game.myPower] || sessionStorage.getItem(later(game))) return;
+    setStudio(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [game?.myPower, !!game?.puppets?.[game?.myPower ?? 'FRA']]);
+  useEffect(() => {
+    if (!studio) return;
+    const onMsg = (e: MessageEvent) => {
+      if (e.origin !== location.origin || e.data?.type !== 'carton:save') return;
+      call('puppet:save', { id, puppet: e.data.puppet }).then(() => { setStudio(false); toast('🎭 Ton négociateur en carton est prêt !'); }).catch((er) => toast(er.message));
+    };
+    addEventListener('message', onMsg);
+    return () => removeEventListener('message', onMsg);
+  }, [studio, id]);
+
   // Raccourcis : Tab bascule de mode, 1–8 = émotes
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -169,7 +193,14 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
   const myAvatar = presence.avatars.find((a) => a.sid === socket.id);
   const inPalace = myAvatar && myAvatar.place !== 'map' ? (myAvatar.place.split(':')[1] as Power) : null;
   const canDiplomat = !!my && game.status !== 'lobby';
-  const effMode: ViewMode = canDiplomat && cinema === null ? mode : 'orders';
+  // pendant la résolution, tout le monde regarde la carte (et la conférence de presse)
+  const effMode: ViewMode = canDiplomat && cinema === null && !anim ? mode : 'orders';
+  const puppetOf = (p: Power): PuppetCfg => game.puppets?.[p] ?? defaultPuppet(p, game.id);
+  // au bac à sable, toutes les puissances parlent comme des bots
+  const humans = game.options?.sandbox ? [] : POWERS.filter((p) => game.seats[p] && !game.seats[p]!.bot);
+  const names = Object.fromEntries(POWERS.map((p) => [p, game.seats[p] && !game.seats[p]!.bot ? game.seats[p]!.name : undefined])) as Partial<Record<Power, string>>;
+  const showPress = !!anim && cinema === null && !!animScene?.scene.press && animScene.turn !== null;
+  const speakingHumans = () => new Set((rosterRef.current ?? []).filter((r) => r.speaking).map((r) => r.power));
 
   const push = (orders: Order[], ready = false) => {
     setDraft(orders);
@@ -354,6 +385,8 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
           onPalaceClick={onPalaceClick}
           onExitPalace={() => call('palace:exit').catch(() => {})}
           palaceEdit={inPalace && inPalace === my ? palaceEditHandlers(game, my) : undefined}
+          puppets={puppetOf}
+          press={{ on: pressOn, humans }}
         />
       </div>
 
@@ -372,6 +405,7 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
         <div className="spacer" />
         {timeLeft !== null && game.status === 'active' && <div className={`chip timer ${timeLeft < 60000 ? 'urgent' : ''}`}>⏱ {fmt(timeLeft)}</div>}
         {game.deadline.mode === 'none' && game.status === 'active' && <div className="chip calm">⏳ Sans limite</div>}
+        {my && <button className="chip studio-btn" title="Créer ou modifier ton personnage en carton" onClick={() => setStudio(true)}>🎭 Mon personnage</button>}
         {my ? <div className="chip power" style={{ ['--c' as string]: POWER_INFO[my].color }}><span className="dot" />{POWER_INFO[my].name}</div> : <div className="chip">👁 Spectateur</div>}
       </header>
 
@@ -387,7 +421,25 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
               ))}
             </>
           ) : <strong>Rien ne bouge ce tour-ci.</strong>}
-          <button className="btn ghost" onClick={() => { setAnimScene(null); onAnimDone(); }}>Passer ⏭</button>
+          <div className="row-end">
+            <button className="btn ghost" title="Conférences de presse après chaque mouvement (s'applique au prochain tour)"
+              onClick={() => { const v = !pressOn; setPressOn(v); localStorage.setItem('press.on', v ? '1' : '0'); }}>🎤 Presse : {pressOn ? 'oui' : 'non'}</button>
+            <button className="btn ghost" onClick={() => { setAnimScene(null); onAnimDone(); }}>Passer ⏭</button>
+          </div>
+        </div>
+      )}
+      {showPress && animScene && (
+        <PressConference scene={animScene.scene} turn={animScene.turn!} puppets={puppetOf} humans={humans} names={names} my={my} speakingHumans={speakingHumans} />
+      )}
+      {studio && my && (
+        <div className="studio-bg">
+          <div className="studio">
+            <div className="studio-head">
+              <h2>🎭 Fais ton négociateur en carton · {POWER_INFO[my].name}</h2>
+              <button className="btn ghost" onClick={() => { sessionStorage.setItem(later(game), '1'); setStudio(false); }}>{game.puppets?.[my] ? 'Fermer' : 'Plus tard'}</button>
+            </div>
+            <iframe title="Atelier du personnage" src={studioUrl(my, game.puppets?.[my])} allow="microphone" />
+          </div>
         </div>
       )}
       {cinema !== null && <button className="btn ghost cinema-stop" onClick={() => { setCinema(null); setAnim(null); animBusy.current = false; animQueue.current = []; }}>Arrêter le replay</button>}
@@ -512,6 +564,13 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
       )}
     </div>
   );
+}
+
+/** Adresse de l'atelier du personnage (banc d'essai en mode intégré), pré-rempli avec le personnage actuel. */
+function studioUrl(power: Power, p?: PuppetCfg) {
+  const q = new URLSearchParams({ embed: '1', power });
+  if (p) { q.set('char', p.char); q.set('st', p.stickers.map((s) => [s.id, s.x.toFixed(1), s.y.toFixed(1), s.s.toFixed(2), s.r.toFixed(3)].join(':')).join(',')); }
+  return `/carton.html?${q}`;
 }
 
 // ---------- palais : édition ----------

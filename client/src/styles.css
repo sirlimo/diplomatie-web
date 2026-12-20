@@ -362,3 +362,31 @@ label.check input { width: auto; }
 .opening-apply { width: 100%; margin-top: 10px; padding: 8px; border-radius: 9px; border: none; background: #e0b43c; color: #1d1608; font-weight: 600; cursor: pointer; }
 .opening-reopen { position: fixed; left: 16px; top: 140px; z-index: 11; background: rgba(16,22,32,.9); color: #f3d58a; border: 1px solid rgba(232,196,110,.45);
   border-radius: 10px; padding: 7px 12px; cursor: pointer; font-size: 13px; }
+
+/* ── Conférence de presse (résolution) ── */
+.press { position: fixed; left: calc(50% - 200px); top: 118px; transform: translateX(-50%); z-index: 12; width: min(780px, calc(100vw - 460px)); min-width: 420px;
+  background: #0b1020; border: 2px solid #e9c46a; border-radius: 16px; overflow: hidden; box-shadow: 0 18px 50px rgba(0,0,0,.6); animation: pressIn .35s steps(5); }
+@keyframes pressIn { from { opacity: 0; margin-top: 30px; } to { opacity: 1; margin-top: 0; } }
+.press-head { display: flex; align-items: center; gap: 10px; padding: 7px 12px; background: linear-gradient(90deg, #8c1d24, #16254a); color: #fff; font-size: 13px; }
+.press-head strong { font-family: Cinzel, serif; letter-spacing: .06em; }
+.press-head .live { color: #fff; background: #d6232f; padding: 1px 7px; border-radius: 4px; font-weight: 700; font-size: 11px; animation: blinkLive 1s steps(2) infinite; }
+@keyframes blinkLive { 50% { opacity: .55; } }
+.press-head .press-title { flex: 1; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.press-tts { background: transparent; border: 0; color: #fff; font-size: 16px; cursor: pointer; padding: 0 4px; }
+.press-stage { position: relative; height: min(40vh, 360px); }
+.press-stage canvas { display: block; }
+.press-flash { position: absolute; inset: 0; pointer-events: none; background: #fff; opacity: 0; animation: pressFlash 1.4s steps(1) 1; }
+@keyframes pressFlash { 0% { opacity: .75; } 8% { opacity: 0; } 30% { opacity: .5; } 36% { opacity: 0; } 100% { opacity: 0; } }
+.press-subs { padding: 8px 14px 10px; display: flex; flex-direction: column; gap: 4px; background: #101830; color: #eef2f6; font-size: 14px; border-top: 1px solid #2a3557; }
+.press-sub { display: flex; align-items: baseline; gap: 8px; }
+.press-sub i { width: 10px; height: 10px; border-radius: 50%; flex: none; align-self: center; }
+.press-sub b { font-family: Cinzel, serif; color: #f3d58a; white-space: nowrap; }
+.press-sub em { color: #b8c4dc; font-size: 12px; margin-left: 6px; }
+.press-hint { color: #f4a49b; font-size: 12px; }
+
+/* ── Création du personnage en carton ── */
+.studio-bg { position: fixed; inset: 0; z-index: 30; background: rgba(8,6,4,.72); display: grid; place-items: center; animation: pop .25s; }
+.studio { width: min(1100px, 96vw); height: min(860px, 94vh); display: flex; flex-direction: column; background: #1d1114; border: 1px solid #e9c46a; border-radius: 18px; overflow: hidden; box-shadow: var(--shadow); }
+.studio-head { display: flex; align-items: center; gap: 12px; padding: 10px 16px; color: #f3ead8; border-bottom: 1px solid #3a2328; }
+.studio-head h2 { margin: 0; font: 700 18px Cinzel, serif; color: #e9c46a; flex: 1; }
+.studio iframe { flex: 1; border: 0; width: 100%; background: #140a0c; }

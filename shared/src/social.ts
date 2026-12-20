@@ -124,6 +124,8 @@ export interface Avatar {
 export interface PresencePayload {
   avatars: Avatar[];
   palaceCounts: Partial<Record<Power, number>>;
+  /** Tous les diplomates connectés (sans leur position) : pour la conférence de presse, que tout le monde entend. */
+  roster?: { sid: string; power: Power; speaking?: boolean }[];
 }
 
 /** Distance maximale d'écoute sur la carte (unités monde). */
@@ -131,3 +133,18 @@ export const VOICE_RANGE = 6;
 
 /** Durée du vol de retour d'un diplomate expulsé (ms). */
 export const FLIGHT_MS = 4000;
+
+/** Personnage en carton d'un joueur : la découpe choisie et les accessoires collés dessus. */
+export interface PuppetSticker { id: string; x: number; y: number; s: number; r: number }
+export interface PuppetCfg { char: string; stickers: PuppetSticker[] }
+
+/** Nettoie un personnage reçu d'un client (identifiants courts, nombres bornés). */
+export function sanitizePuppet(p: unknown): PuppetCfg | null {
+  const o = p as Partial<PuppetCfg> | null;
+  if (!o || typeof o.char !== 'string' || !/^[a-z0-9_-]{1,32}$/.test(o.char)) return null;
+  const num = (v: unknown, a: number, b: number, d = 0) => { const n = Number(v); return Number.isFinite(n) ? Math.max(a, Math.min(b, n)) : d; };
+  const stickers = (Array.isArray(o.stickers) ? o.stickers : []).slice(0, 40)
+    .filter((s) => s && typeof s.id === 'string' && /^[a-z0-9_-]{1,32}$/.test(s.id))
+    .map((s) => ({ id: s.id, x: num(s.x, -900, 900), y: num(s.y, -300, 1400), s: num(s.s, 0.3, 3, 1), r: num(s.r, -7, 7) }));
+  return { char: o.char, stickers };
+}

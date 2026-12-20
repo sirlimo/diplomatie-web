@@ -4,11 +4,14 @@ import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
   EMOTES, FLIGHT_MS, LAND_H, MAP, PALACE_XZ, POWERS, POWER_INFO, PROVINCES, groundAt, zoneOwner,
-  type Avatar, type GameState, type Pigeon, type Power,
+  type Avatar, type GameState, type Pigeon, type Power, type PuppetCfg,
 } from '@diplo/shared';
 import { socket } from '../api';
 import { local } from '../localDiplomat';
+import { voice } from '../voice';
 import { ClothFlag } from './UnitModels';
+import { PuppetModel } from './PuppetModel';
+import { EMOTE_EMOTION, defaultPuppet } from '../carton/puppet';
 
 // ---------- textures texte (noms, bulles) ----------
 const texCache = new Map<string, { mat: THREE.SpriteMaterial; aspect: number }>();
@@ -49,46 +52,27 @@ function Label({ text, y, height = 0.22, bg = 'rgba(20,24,32,0.78)', fg = '#fff'
   return <sprite material={mat} position={[0, y, 0]} scale={[height * aspect, height, 1]} renderOrder={20} />;
 }
 
-// ---------- modèle de diplomate ----------
-export function DiplomatModel({ color, walking, onSea, emote }: {
-  color: string; walking: React.MutableRefObject<number>; onSea?: boolean; emote?: { kind: string; at: number };
+// ---------- diplomate en carton ----------
+/** Le diplomate en carton : la découpe du joueur plantée sur un petit socle, avec une béquille dans le dos. */
+const KRAFT = '#b98a57';
+export function CartonStandee({ a, isMe, puppet, walking, onSea }: {
+  a: Avatar; isMe: boolean; puppet: PuppetCfg; walking: React.MutableRefObject<number>; onSea?: boolean;
 }) {
-  const legL = useRef<THREE.Group>(null);
-  const legR = useRef<THREE.Group>(null);
-  const armL = useRef<THREE.Group>(null);
-  const armR = useRef<THREE.Group>(null);
-  const torso = useRef<THREE.Group>(null);
-  const body = useRef<THREE.Group>(null);
-  const emoteRef = useRef(emote);
-  emoteRef.current = emote;
-  useFrame(({ clock }) => {
-    const t = clock.elapsedTime * 9;
-    const w = onSea ? 0 : walking.current;
-    const e = emoteRef.current;
-    const age = e ? (Date.now() - e.at) / 1000 : 99;
-    const act = age < 2.6 ? e!.kind : null;
-    let aL = Math.sin(t) * 0.7 * w, aR = -Math.sin(t) * 0.7 * w, aLz = 0.12, aRz = -0.12, bow = 0;
-    if (act === 'wave') { aR = -2.6; aRz = -0.3 + Math.sin(age * 14) * 0.45; }
-    if (act === 'cheers') { aR = -2.2; aL = -2.2; aRz = 0.2; aLz = -0.2; }
-    if (act === 'bow') { bow = Math.sin(Math.min(1, age / 0.6) * Math.PI / 2) * 0.7 * (age < 2 ? 1 : Math.max(0, (2.6 - age) / 0.6)); aL = 0.3; aR = -1.2; aRz = 0.6; }
-    if (act === 'handshake') { aR = -1.3 + Math.sin(age * 12) * 0.25; }
-    if (act === 'punch') { const k = (age * 2.2) % 1; aR = -2.4 + (k < 0.3 ? k / 0.3 : 1 - (k - 0.3) / 0.7) * 2.2; bow = 0.15; }
-    if (act === 'laugh') { bow = -0.15 + Math.abs(Math.sin(age * 18)) * 0.12; aL = -0.4; aR = -0.4; aLz = 0.5; aRz = -0.5; }
-    if (act === 'think') { aR = -2.0; aRz = 0.9; }
-    if (act === 'angry') { aL = -0.2; aR = -0.2; aLz = 0.6; aRz = -0.6; bow = Math.sin(age * 30) * 0.05; }
-    const lerp = (o: THREE.Object3D | null, axis: 'x' | 'z', v: number) => { if (o) o.rotation[axis] += (v - o.rotation[axis]) * 0.25; };
-    lerp(legL.current, 'x', Math.sin(t) * 0.6 * w);
-    lerp(legR.current, 'x', -Math.sin(t) * 0.6 * w);
-    lerp(armL.current, 'x', aL); lerp(armL.current, 'z', aLz);
-    lerp(armR.current, 'x', aR); lerp(armR.current, 'z', aRz);
-    lerp(torso.current, 'x', bow);
-    if (body.current) body.current.position.y = Math.abs(Math.sin(t)) * 0.035 * w;
-  });
-  const coat = new THREE.Color(color).lerp(new THREE.Color('#1c1d22'), 0.35).getStyle();
+  const ref = useRef(a);
+  ref.current = a;
+  const drive = (_t: number) => {
+    const cur = ref.current;
+    const age = cur.emote ? (Date.now() - cur.emote.at) / 1000 : 99;
+    return {
+      talk: isMe ? voice.level() : !!cur.speaking,
+      emotion: age < 2.6 ? EMOTE_EMOTION[cur.emote!.kind] : undefined,
+      walk: onSea ? 0 : walking.current > 0.3 ? 1 : 0,
+    };
+  };
   return (
-    <group scale={0.72}>
+    <group>
       {onSea && (
-        <group>
+        <group scale={0.72}>
           <mesh position={[0, 0.05, 0]} scale={[0.55, 0.3, 1.15]} castShadow>
             <cylinderGeometry args={[0.5, 0.32, 0.4, 7]} />
             <meshStandardMaterial color="#7a5232" flatShading />
@@ -96,42 +80,12 @@ export function DiplomatModel({ color, walking, onSea, emote }: {
           <mesh position={[0.38, 0.25, 0]} rotation-z={-0.5}><boxGeometry args={[0.04, 0.6, 0.04]} /><meshStandardMaterial color="#5b3a22" /></mesh>
         </group>
       )}
-      <group ref={body}>
-        <group ref={legL} position={[-0.09, 0.46, 0]}>
-          <mesh position={[0, -0.21, 0]} castShadow><boxGeometry args={[0.11, 0.42, 0.12]} /><meshStandardMaterial color="#25272d" flatShading /></mesh>
-          <mesh position={[0, -0.42, 0.04]}><boxGeometry args={[0.12, 0.05, 0.2]} /><meshStandardMaterial color="#111" flatShading /></mesh>
-        </group>
-        <group ref={legR} position={[0.09, 0.46, 0]}>
-          <mesh position={[0, -0.21, 0]} castShadow><boxGeometry args={[0.11, 0.42, 0.12]} /><meshStandardMaterial color="#25272d" flatShading /></mesh>
-          <mesh position={[0, -0.42, 0.04]}><boxGeometry args={[0.12, 0.05, 0.2]} /><meshStandardMaterial color="#111" flatShading /></mesh>
-        </group>
-        <group ref={torso} position={[0, 0.46, 0]}>
-          {/* redingote */}
-          <mesh position={[0, 0.24, 0]} castShadow><cylinderGeometry args={[0.16, 0.22, 0.5, 7]} /><meshStandardMaterial color={coat} flatShading /></mesh>
-          <mesh position={[0, 0.0, -0.05]} castShadow><cylinderGeometry args={[0.22, 0.25, 0.14, 7, 1, true, Math.PI * 0.6, Math.PI * 0.8]} /><meshStandardMaterial color={coat} flatShading side={THREE.DoubleSide} /></mesh>
-          <mesh position={[0, 0.34, 0.135]}><boxGeometry args={[0.1, 0.2, 0.04]} /><meshStandardMaterial color="#f5f1e6" flatShading /></mesh>
-          <mesh position={[0, 0.4, 0.16]}><boxGeometry args={[0.08, 0.04, 0.02]} /><meshStandardMaterial color={color} flatShading /></mesh>
-          {/* écharpe diplomatique */}
-          <mesh position={[0, 0.22, 0.02]} rotation-z={0.6}><boxGeometry args={[0.06, 0.55, 0.42]} /><meshStandardMaterial color={color} flatShading /></mesh>
-          {/* bras */}
-          <group ref={armL} position={[-0.2, 0.44, 0]}>
-            <mesh position={[0, -0.18, 0]} castShadow><boxGeometry args={[0.09, 0.36, 0.1]} /><meshStandardMaterial color={coat} flatShading /></mesh>
-            <mesh position={[0, -0.38, 0]}><icosahedronGeometry args={[0.05, 0]} /><meshStandardMaterial color="#f0d2b0" flatShading /></mesh>
-          </group>
-          <group ref={armR} position={[0.2, 0.44, 0]}>
-            <mesh position={[0, -0.18, 0]} castShadow><boxGeometry args={[0.09, 0.36, 0.1]} /><meshStandardMaterial color={coat} flatShading /></mesh>
-            <mesh position={[0, -0.38, 0]}><icosahedronGeometry args={[0.05, 0]} /><meshStandardMaterial color="#f0d2b0" flatShading /></mesh>
-            <mesh position={[0.02, -0.45, 0.02]} castShadow><boxGeometry args={[0.07, 0.17, 0.24]} /><meshStandardMaterial color="#5b3a22" flatShading /></mesh>
-          </group>
-          {/* tête */}
-          <mesh position={[0, 0.62, 0]} castShadow><icosahedronGeometry args={[0.16, 1]} /><meshStandardMaterial color="#f0d2b0" flatShading /></mesh>
-          <mesh position={[0, 0.57, 0.15]}><boxGeometry args={[0.14, 0.03, 0.03]} /><meshStandardMaterial color="#3b2a1d" flatShading /></mesh>
-          <mesh position={[-0.05, 0.65, 0.145]}><boxGeometry args={[0.025, 0.025, 0.01]} /><meshStandardMaterial color="#111" /></mesh>
-          <mesh position={[0.05, 0.65, 0.145]}><boxGeometry args={[0.025, 0.025, 0.01]} /><meshStandardMaterial color="#111" /></mesh>
-          {/* haut-de-forme */}
-          <mesh position={[0, 0.76, 0]} castShadow><cylinderGeometry args={[0.21, 0.21, 0.03, 10]} /><meshStandardMaterial color="#15161a" flatShading /></mesh>
-          <mesh position={[0, 0.9, 0]} castShadow><cylinderGeometry args={[0.13, 0.14, 0.26, 10]} /><meshStandardMaterial color="#15161a" flatShading /></mesh>
-          <mesh position={[0, 0.81, 0]}><cylinderGeometry args={[0.142, 0.142, 0.05, 10]} /><meshStandardMaterial color={color} flatShading /></mesh>
+      <group position={[0, onSea ? 0.14 : 0, 0]}>
+        {/* socle en carton et béquille */}
+        <mesh position={[0, 0.025, 0]} castShadow receiveShadow><boxGeometry args={[0.62, 0.05, 0.3]} /><meshStandardMaterial color={KRAFT} roughness={0.95} /></mesh>
+        <mesh position={[0, 0.3, -0.14]} rotation-x={-0.38} castShadow><boxGeometry args={[0.16, 0.62, 0.015]} /><meshStandardMaterial color={KRAFT} roughness={0.95} /></mesh>
+        <group position={[0, 0.05, 0]}>
+          <PuppetModel cfg={puppet} power={a.power} drive={drive} scale={0.55} />
         </group>
       </group>
     </group>
@@ -144,7 +98,7 @@ const EMOTE_ICON = Object.fromEntries(EMOTES.map((e) => [e.kind, e.icon]));
 /** Taille du diplomate sur la carte (dans un palais : 1). */
 export const MAP_AVATAR_SCALE = 0.18;
 
-export function DiplomatAvatar({ a, isMe, inPalace }: { a: Avatar; isMe: boolean; inPalace?: boolean }) {
+export function DiplomatAvatar({ a, isMe, inPalace, puppet }: { a: Avatar; isMe: boolean; inPalace?: boolean; puppet?: PuppetCfg }) {
   const g = useRef<THREE.Group>(null);
   const body = useRef<THREE.Group>(null);
   const plane = useRef<THREE.Group>(null);
@@ -159,7 +113,7 @@ export function DiplomatAvatar({ a, isMe, inPalace }: { a: Avatar; isMe: boolean
     g.current?.position.set(a.x, inPalace ? 0 : groundAt(a.x, a.z), a.z);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useFrame((_, dt) => {
+  useFrame(({ camera }, dt) => {
     if (!g.current) return;
     // vol de retour après expulsion : t ∈ [0, 1], ou null
     let flyT: number | null = null;
@@ -173,7 +127,10 @@ export function DiplomatAvatar({ a, isMe, inPalace }: { a: Avatar; isMe: boolean
         tx = a.flight.fx + (a.x - a.flight.fx) * e; tz = a.flight.fz + (a.z - a.flight.fz) * e;
       }
     }
-    const rot = isMe ? local.rot : flyT !== null && a.flight ? Math.atan2(a.x - a.flight.fx, a.z - a.flight.fz) : a.rot;
+    // en vol, l'avion suit sa route ; à pied, la figurine en carton se tourne vers la caméra (sinon on ne verrait que sa tranche)
+    const flying = isMe ? local.flight : flyT !== null ? a.flight : null;
+    const rot = flying ? (isMe ? local.rot : Math.atan2(a.x - a.flight!.fx, a.z - a.flight!.fz))
+      : Math.atan2(camera.position.x - g.current.position.x, camera.position.z - g.current.position.z);
     const p = g.current.position;
     if (!isMe && flyT === null) { p.x += (tx - p.x) * Math.min(1, dt * 10); p.z += (tz - p.z) * Math.min(1, dt * 10); }
     else { p.x = tx; p.z = tz; }
@@ -205,7 +162,7 @@ export function DiplomatAvatar({ a, isMe, inPalace }: { a: Avatar; isMe: boolean
     if (emoteRef.current) {
       const age = a.emote ? (Date.now() - a.emote.at) / 1000 : 99;
       emoteRef.current.visible = age < 3;
-      emoteRef.current.position.y = 1.15 + lift.current + Math.min(age, 0.4) * 0.5 + Math.sin(age * 6) * 0.03;
+      emoteRef.current.position.y = 1.75 + lift.current + Math.min(age, 0.4) * 0.5 + Math.sin(age * 6) * 0.03;
     }
   });
   const onSea = !inPalace && groundAt(isMe ? local.x : a.x, isMe ? local.z : a.z) < LAND_H * 0.5;
@@ -213,8 +170,8 @@ export function DiplomatAvatar({ a, isMe, inPalace }: { a: Avatar; isMe: boolean
     // sur la carte, le diplomate est tout petit : on a l'impression de traverser le continent
     <group ref={g} scale={inPalace ? 1 : MAP_AVATAR_SCALE}>
       <group ref={body}>
-        <DiplomatModel color={color} walking={walking} onSea={onSea} emote={a.emote} />
-        <Label text={`${a.mic ? (a.speaking ? '🔊 ' : '🎙 ') : ''}${a.name}`} y={inPalace ? 0.98 : 1.02} height={inPalace ? 0.2 : 0.26} bg={isMe ? 'rgba(224,180,60,0.92)' : 'rgba(20,24,32,0.78)'} fg={isMe ? '#1d1608' : '#fff'} />
+        <CartonStandee a={a} isMe={isMe} puppet={puppet ?? defaultPuppet(a.power)} walking={walking} onSea={onSea} />
+        <Label text={`${a.mic ? (a.speaking ? '🔊 ' : '🎙 ') : ''}${a.name}`} y={inPalace ? 0.98 : 1.48} height={inPalace ? 0.2 : 0.26} bg={isMe ? 'rgba(224,180,60,0.92)' : 'rgba(20,24,32,0.78)'} fg={isMe ? '#1d1608' : '#fff'} />
       </group>
       <group ref={plane} visible={false}>
         <Biplane color={color} propRef={prop} />

@@ -5,18 +5,19 @@ import * as THREE from 'three';
 import {
   ARMY_ADJ, FLEET_ADJ, HOME_CENTERS, PROV, PROVINCES, POWER_INFO, provOf,
   POWERS, type Avatar, type GameState, type Order, type OrderResult, type PalaceConfig, type PalaceItem, type PhaseRecord, type Pigeon,
-  type Power, type Season, type Unit,
+  type Power, type PuppetCfg, type Season, type Unit,
 } from '@diplo/shared';
+import { defaultPuppet } from '../carton/puppet';
 import { ClosedZones, DiplomatAvatar, LocalDiplomatController, PalaceBuilding, Pigeons } from './Diplomats';
 import { PalaceRoom } from './PalaceRoom';
 import { local } from '../localDiplomat';
-import { PALACE_SIZE, RELIEF_DIPLO, RELIEF_ORDERS, fleetPos, geoXZ, provinceAt, layoutOf, setReliefScale, surfaceAt, terrainH, textEm, type LabelSpot } from '@diplo/shared';
+import { RELIEF_DIPLO, RELIEF_ORDERS, fleetPos, geoXZ, provinceAt, layoutOf, setReliefScale, surfaceAt, terrainH, textEm, type LabelSpot } from '@diplo/shared';
 import { ReliefK, drapedRing, reliefGeometry } from './terrain';
 import { MAP, SEA_H, posOf, type Ring } from '../mapGeo';
 import { Decor } from './Decor';
 import { ArmyModel, ClothFlag, FleetModel, SteamshipModel, TankModel, idleAnim, type UnitAnim } from './UnitModels';
 import { Weather } from './Weather';
-import { buildScenes, type SeqScene } from './sequence';
+import { buildScenes, pressMs, type PressOpts, type SeqScene } from './sequence';
 
 export interface ArrowSpec {
   order: Order;
@@ -52,9 +53,13 @@ export interface BoardProps {
   /** Mise en avant : les cases hors de `highlights` (et de la sélection) sont grisées. */
   focus?: boolean;
   /** Scène en cours de la résolution en séquence (sous-titre), null à la fin. */
-  onAnimScene?: (s: { i: number; n: number; scene: SeqScene } | null) => void;
+  onAnimScene?: (s: { i: number; n: number; scene: SeqScene; turn: number | null } | null) => void;
   /** Unités (emplacements) qui attendent encore un ordre : halo animé. */
   pending?: string[];
+  /** Personnage en carton de chaque puissance. */
+  puppets?: (p: Power) => PuppetCfg;
+  /** Conférence de presse après chaque scène de la résolution. */
+  press?: PressOpts;
   /** Fenêtre affichée au-dessus d'une unité (menu d'ordres). */
   unitMenu?: { loc: string; type: 'A' | 'F'; node: React.ReactNode };
 }
@@ -120,8 +125,8 @@ function Inside(props: BoardProps) {
         <>
           <PalaceRoom owner={owner} config={cfg} avatars={(props.avatars ?? []).filter((a) => a.place === me!.place)} mySid={props.mySid}
             editing={!!props.palaceEdit?.editing} placing={props.palaceEdit?.placing ?? null}
-            onPlace={props.palaceEdit?.onPlace ?? (() => {})} onRemove={props.palaceEdit?.onRemove ?? (() => {})} onExit={props.onExitPalace ?? (() => {})} />
-          <LocalDiplomatController active bounds={PALACE_SIZE} />
+            onPlace={props.palaceEdit?.onPlace ?? (() => {})} onRemove={props.palaceEdit?.onRemove ?? (() => {})} onExit={props.onExitPalace ?? (() => {})}
+            puppets={props.puppets ?? ((p) => defaultPuppet(p))} />
         </>
       );
     }
@@ -143,7 +148,7 @@ function Inside(props: BoardProps) {
   );
 }
 
-function Scene({ state, arrows, highlights, selected, focus, unitMenu, pending, cinematic, onAnimScene, onProvinceClick, onProvinceRightClick, onHover, anim, onAnimDone, mode, avatars, mySid, closed, pigeons, palaceCounts, onPalaceClick }: BoardProps) {
+function Scene({ state, arrows, highlights, selected, focus, unitMenu, pending, cinematic, onAnimScene, puppets, press, onProvinceClick, onProvinceRightClick, onHover, anim, onAnimDone, mode, avatars, mySid, closed, pigeons, palaceCounts, onPalaceClick }: BoardProps) {
   const hl = useMemo(() => new Set(highlights), [highlights]);
   const [seq, setSeq] = useState<{ key: number; i: number; scenes: SeqScene[] } | null>(null);
   const pendingSet = useMemo(() => (mode === 'diplomat' ? undefined : new Set(pending ?? [])), [pending, mode]);
@@ -175,7 +180,7 @@ function Scene({ state, arrows, highlights, selected, focus, unitMenu, pending, 
       <UnitScale.Provider value={mode === 'diplomat' ? 0.42 : 1.15}>
       {anim
         ? <AnimatedUnits key={anim.key} record={anim.record} after={state} onDone={onAnimDone} onProvinceClick={onProvinceClick}
-            sequence={!cinematic} onScene={(i, sc) => { setSeq({ key: anim.key, i, scenes: sc }); onAnimScene?.(sc[i] ? { i, n: sc.length, scene: sc[i] } : null); }} />
+            sequence={!cinematic} press={press} onScene={(i, sc, turn) => { setSeq({ key: anim.key, i, scenes: sc }); onAnimScene?.(sc[i] ? { i, n: sc.length, scene: sc[i], turn } : null); }} />
         : <Units state={state} units={state.units} dislodged={state.dislodged.map((d) => d.unit)} selected={selected} pending={pendingSet} onProvinceClick={onProvinceClick} />}
       </UnitScale.Provider>
       {(anim
@@ -196,7 +201,7 @@ function Scene({ state, arrows, highlights, selected, focus, unitMenu, pending, 
       ))}
       <ClosedZones state={shownState} closed={closed ?? {}} />
       {pigeons && <Pigeons pigeons={pigeons} />}
-      {(avatars ?? []).filter((a) => a.place === 'map').map((a) => <DiplomatAvatar key={a.sid} a={a} isMe={a.sid === mySid} />)}
+      {(avatars ?? []).filter((a) => a.place === 'map').map((a) => <DiplomatAvatar key={a.sid} a={a} isMe={a.sid === mySid} puppet={puppets?.(a.power)} />)}
     </group>
   );
 }
@@ -740,15 +745,19 @@ interface AnimItem {
 const SCENE_MS = 2800;
 const sceneCenter = (p: string): [number, number] => { const [x, , z] = anchor(p); return [x, z]; };
 
-function AnimatedUnits({ record, onDone, onProvinceClick, sequence, onScene }: {
+function AnimatedUnits({ record, onDone, onProvinceClick, sequence, onScene, press }: {
   record: PhaseRecord; after: GameState; onDone?: () => void; onProvinceClick?: (p: string) => void;
   /** Résolution jouée scène par scène, caméra en survol. */
-  sequence?: boolean; onScene?: (i: number, scenes: SeqScene[]) => void;
+  sequence?: boolean; onScene?: (i: number, scenes: SeqScene[], turn: number | null) => void;
+  press?: PressOpts;
 }) {
   const start = useRef<number | null>(null);
   const refs = useRef<(THREE.Group | null)[]>([]);
   const done = useRef(false);
-  const scenes = useMemo(() => (sequence ? buildScenes(record, sceneCenter) : []), [record, sequence]);
+  const scenes = useMemo(() => (sequence ? buildScenes(record, sceneCenter, press) : []), [record, sequence]); // eslint-disable-line react-hooks/exhaustive-deps
+  // début de chaque scène : le mouvement, puis la conférence de presse
+  const starts = useMemo(() => { let t = 0; return scenes.map((sc) => { const s0 = t; t += SCENE_MS + pressMs(sc); return s0; }); }, [scenes]);
+  const lastKey = useRef('');
   const { camera, controls } = useThree() as unknown as { camera: THREE.Camera; controls: { target: THREE.Vector3; update: () => void } | null };
   const saved = useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
   const lastScene = useRef(-2);
@@ -821,10 +830,18 @@ function AnimatedUnits({ record, onDone, onProvinceClick, sequence, onScene }: {
     const now = clock.elapsedTime * 1000;
     if (start.current === null) start.current = now;
     const elapsed = now - start.current;
-    const total = sequence ? Math.max(1, scenes.length) * SCENE_MS + 400 : ANIM_MS;
+    const n = scenes.length;
+    const total = sequence ? (n ? starts[n - 1] + SCENE_MS + pressMs(scenes[n - 1]) : SCENE_MS) + 400 : ANIM_MS;
     const gt = Math.min(1, elapsed / total);
-    const cur = sequence ? Math.min(scenes.length - 1, Math.floor(elapsed / SCENE_MS)) : -1;
-    if (sequence && cur !== lastScene.current) { lastScene.current = cur; onScene?.(cur, scenes); }
+    let cur = sequence ? (n ? 0 : -1) : -1;
+    if (sequence) for (let i = 0; i < n; i++) if (elapsed >= starts[i]) cur = i;
+    let turn: number | null = null;
+    if (sequence && cur >= 0 && scenes[cur].press) {
+      let off = elapsed - starts[cur] - SCENE_MS;
+      if (off >= 0) scenes[cur].press!.turns.forEach((tu, j) => { if (off >= 0 && turn === null && off < tu.ms) turn = j; off -= tu.ms; });
+    }
+    const key = `${cur}|${turn}`;
+    if (sequence && key !== lastKey.current) { lastKey.current = key; lastScene.current = cur; onScene?.(cur, scenes, turn); }
     // caméra : survol de la scène en cours
     if (sequence && controls && shots[cur]) {
       const k = 1 - Math.exp(-dt * 3.5);
@@ -835,8 +852,8 @@ function AnimatedUnits({ record, onDone, onProvinceClick, sequence, onScene }: {
     items.forEach((it, i) => {
       const g = refs.current[i];
       if (!g) return;
-      const t = !sequence ? gt : it.scene < 0 ? 1 : Math.min(1, Math.max(0, (elapsed - it.scene * SCENE_MS - 250) / (SCENE_MS - 250)));
-      if (sequence && it.scene >= 0 && elapsed < it.scene * SCENE_MS) { it.anim.current.fireAt = -1; }
+      const t = !sequence ? gt : it.scene < 0 ? 1 : Math.min(1, Math.max(0, (elapsed - starts[it.scene] - 250) / (SCENE_MS - 250)));
+      if (sequence && it.scene >= 0 && elapsed < starts[it.scene]) { it.anim.current.fireAt = -1; }
       const a = it.anim.current;
       const m = Math.min(1, Math.max(0, (t - 0.2) / 0.48)); // phase de déplacement
       g.scale.setScalar(1);

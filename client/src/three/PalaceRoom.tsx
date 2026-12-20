@@ -1,10 +1,11 @@
-// Intérieur d'un palais des congrès, décorable par son propriétaire.
-import { useMemo, useRef } from 'react';
-import { useFrame, type ThreeEvent } from '@react-three/fiber';
+// Intérieur d'un palais des congrès (vue de face, table de négociation), décorable par son propriétaire.
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
-import { PALACE_SIZE, POWER_INFO, type Avatar, type PalaceConfig, type PalaceItem, type Power } from '@diplo/shared';
-import { DiplomatAvatar } from './Diplomats';
-import { local } from '../localDiplomat';
+import { PALACE_SIZE, POWER_INFO, type Avatar, type PalaceConfig, type PalaceItem, type Power, type PuppetCfg } from '@diplo/shared';
+import { PuppetModel } from './PuppetModel';
+import { EMOTE_EMOTION } from '../carton/puppet';
+import { voice } from '../voice';
 
 const W = PALACE_SIZE.w, D = PALACE_SIZE.d, H = 3.4;
 
@@ -157,21 +158,170 @@ function Fireplace() {
   );
 }
 
-export function PalaceRoom({ owner, config, avatars, mySid, editing, placing, onPlace, onRemove, onExit }: {
+/** Plaque nominative posée sur la table, devant chaque personnage. */
+const plateCache = new Map<string, THREE.CanvasTexture>();
+function plateTexture(title: string, sub: string, color: string) {
+  const key = `${title}|${sub}|${color}`;
+  const hit = plateCache.get(key);
+  if (hit) return hit;
+  const c = document.createElement('canvas'); c.width = 512; c.height = 160;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#f6f0e1'; g.fillRect(0, 0, 512, 160);
+  g.fillStyle = color; g.fillRect(0, 0, 512, 16); g.fillRect(0, 144, 512, 16);
+  g.fillStyle = '#1d1608'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = '700 54px Cinzel, Georgia, serif'; g.fillText(title, 256, 66, 480);
+  g.font = '500 32px Inter, system-ui, sans-serif'; g.fillStyle = '#5a4a36'; g.fillText(sub, 256, 116, 480);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  plateCache.set(key, t);
+  return t;
+}
+
+const SEAT_GAP = 1.5;            // écart entre deux personnages autour de la table
+const TABLE = { z: 0.55, h: 0.78, d: 1.0 };
+const SIT_Y = TABLE.h - 0.66;    // pied de la découpe : le bas du buste est caché par la table
+const POP_S = 0.55;              // durée de l'apparition (pop-up), en secondes
+
+interface CastEntry { a: Avatar; since: number; leftAt?: number }
+
+/** Les présents autour de la table, avec leur arrivée et leur départ (le temps de les faire apparaître et disparaître). */
+function useCast(avatars: Avatar[]) {
+  const [cast, setCast] = useState<Map<string, CastEntry>>(new Map());
+  const sids = avatars.map((a) => a.sid).sort().join(',');
+  useEffect(() => {
+    const now = performance.now() / 1000;
+    setCast((prev) => {
+      const next = new Map(prev);
+      for (const a of avatars) {
+        const e = next.get(a.sid);
+        next.set(a.sid, e && !e.leftAt ? { ...e, a } : { a, since: now });
+      }
+      for (const [sid, e] of next) if (!avatars.some((a) => a.sid === sid) && !e.leftAt) next.set(sid, { ...e, leftAt: now });
+      return next;
+    });
+    const t = setTimeout(() => setCast((prev) => {
+      const next = new Map(prev);
+      for (const [sid, e] of next) if (e.leftAt && performance.now() / 1000 - e.leftAt > POP_S) next.delete(sid);
+      return next;
+    }), POP_S * 1000 + 50);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sids]);
+  // positions, émotes et paroles à jour sans attendre une arrivée ou un départ
+  return [...cast.values()].map((e) => ({ ...e, a: avatars.find((a) => a.sid === e.a.sid) ?? e.a }));
+}
+
+function Seat({ entry, x, puppet, isMe, speakerX }: { entry: CastEntry; x: number; puppet: PuppetCfg; isMe: boolean; speakerX: React.MutableRefObject<number | null> }) {
+  const g = useRef<THREE.Group>(null);
+  const pop = useRef<THREE.Group>(null);
+  const aRef = useRef(entry.a); aRef.current = entry.a;
+  const leftRef = useRef(entry.leftAt); leftRef.current = entry.leftAt;
+  const info = POWER_INFO[entry.a.power];
+  const plate = useMemo(() => plateTexture(info.name, entry.a.name, info.color), [info, entry.a.name]);
+  useFrame(({ clock }, dt) => {
+    if (!g.current || !pop.current) return;
+    g.current.position.x += (x - g.current.position.x) * Math.min(1, dt * 5);
+    // apparition façon livre animé : le personnage se relève d'un coup, image par image
+    const now = clock.elapsedTime, t = performance.now() / 1000;
+    const k = leftRef.current ? 1 - Math.min(1, (t - leftRef.current) / POP_S) : Math.min(1, (t - entry.since) / POP_S);
+    const stepped = Math.round(k * 6) / 6;
+    const over = k < 1 && !leftRef.current ? Math.sin(stepped * Math.PI) * 0.25 : 0;
+    pop.current.rotation.x = -(1 - stepped) * 1.45 + over;
+    pop.current.visible = stepped > 0.01;
+    void now;
+  });
+  const drive = (_t: number) => {
+    const a = aRef.current;
+    const age = a.emote ? (Date.now() - a.emote.at) / 1000 : 99;
+    const sx = speakerX.current;
+    const talking = isMe ? voice.level() : !!a.speaking;
+    // on se tourne un peu vers celui qui parle
+    const yaw = sx !== null && !talking && g.current ? Math.atan2(sx - g.current.position.x, 3.2) * 0.55 : 0;
+    return { talk: talking, emotion: age < 2.6 ? EMOTE_EMOTION[a.emote!.kind] : undefined, yaw };
+  };
+  return (
+    <group ref={g} position={[x, 0, 0]}>
+      {/* fauteuil à haut dossier, aux couleurs du pays */}
+      <mesh position={[0, 0.95, -0.42]} castShadow><boxGeometry args={[1.05, 1.9, 0.12]} /><meshStandardMaterial color={info.color} roughness={0.7} /></mesh>
+      <mesh position={[0, 1.93, -0.42]} castShadow><boxGeometry args={[1.15, 0.1, 0.16]} /><meshStandardMaterial color="#c9a15b" metalness={0.5} roughness={0.4} /></mesh>
+      <group ref={pop} position={[0, SIT_Y, 0]}>
+        <PuppetModel cfg={puppet} power={entry.a.power} drive={drive} />
+      </group>
+      {/* plaque nominative */}
+      <mesh position={[0, TABLE.h + 0.09, TABLE.z + TABLE.d / 2 - 0.12]} rotation-x={-0.35} castShadow>
+        <boxGeometry args={[0.8, 0.25, 0.02]} />
+        <meshStandardMaterial attach="material-0" color="#e9dcc0" /><meshStandardMaterial attach="material-1" color="#e9dcc0" />
+        <meshStandardMaterial attach="material-2" color="#e9dcc0" /><meshStandardMaterial attach="material-3" color="#e9dcc0" />
+        <meshStandardMaterial attach="material-4" map={plate} roughness={0.8} /><meshStandardMaterial attach="material-5" color="#e9dcc0" />
+      </mesh>
+      {isMe && <mesh position={[0, TABLE.h + 0.012, TABLE.z - 0.05]} rotation-x={-Math.PI / 2}><ringGeometry args={[0.3, 0.36, 24]} /><meshBasicMaterial color="#ffe17a" transparent opacity={0.85} /></mesh>}
+    </group>
+  );
+}
+
+/** Intérieur d'un palais, en vue de face : la table de négociation et les personnages en carton de ceux qui sont là. */
+export function PalaceRoom({ owner, config, avatars, mySid, editing, placing, onPlace, onRemove, puppets }: {
   owner: Power; config: PalaceConfig; avatars: Avatar[]; mySid?: string; editing: boolean; placing: PalaceItem['kind'] | null;
   onPlace: (x: number, z: number) => void; onRemove: (index: number) => void; onExit: () => void;
+  puppets: (p: Power) => PuppetCfg;
 }) {
   const tex = useMemo(() => floorTexture(config.floor), [config.floor]);
   const color = POWER_INFO[owner].color;
+  const cast = useCast(avatars);
+  // le maître des lieux au centre, les invités de part et d'autre (dans l'ordre d'arrivée)
+  const order = [...cast].sort((a, b) => (a.a.power === owner ? -1 : b.a.power === owner ? 1 : a.since - b.since));
+  const slots = order.map((_, i) => (i === 0 ? 0 : (i % 2 ? -1 : 1) * Math.ceil(i / 2)));
+  const lo = Math.min(0, ...slots), hi = Math.max(0, ...slots);
+  const xs = slots.map((s) => (s - (lo + hi) / 2) * SEAT_GAP);
+  const tableW = Math.max(3.4, (hi - lo + 1) * SEAT_GAP + 0.6);
+  const speakerX = useRef<number | null>(null);
+  const live = order.filter((e) => !e.leftAt);
+  const speaking = live.findIndex((e) => e.a.speaking);
+  speakerX.current = speaking >= 0 ? xs[order.indexOf(live[speaking])] : null;
+
+  // caméra fixe, de face ; elle recule quand il y a du monde à la table
+  const { camera, controls } = useThree() as unknown as { camera: THREE.PerspectiveCamera; controls: { enabled: boolean; target: THREE.Vector3 } | null };
+  useEffect(() => {
+    if (!controls) return;
+    controls.enabled = false;
+    return () => { controls.enabled = true; };
+  }, [controls]);
+  const mouse = useRef({ x: 0, y: 0 });
+  useEffect(() => {
+    const f = (e: PointerEvent) => { mouse.current = { x: e.clientX / innerWidth - 0.5, y: e.clientY / innerHeight - 0.5 }; };
+    addEventListener('pointermove', f);
+    return () => removeEventListener('pointermove', f);
+  }, []);
+  const camZ = useRef(7);
+  const size = useThree((st) => st.size);
+  useFrame((_, dt) => {
+    // le panneau de droite cache ~400 px : on cadre la table dans la partie visible
+    const side = Math.min(0.45, 400 / Math.max(1, size.width));
+    const half = Math.max(2.4, tableW / 2 + 0.6);
+    const fov = THREE.MathUtils.degToRad(camera.fov);
+    const visW = Math.tan(fov / 2) * Math.max(0.5, camera.aspect * (1 - side));
+    const want = Math.max(4.2, half / visW + TABLE.z);
+    camZ.current += (want - camZ.current) * Math.min(1, dt * 3);
+    const dist = camZ.current;
+    const shift = Math.tan(fov / 2) * camera.aspect * dist * side;
+    camera.position.set(shift + mouse.current.x * 0.5, 1.75 - mouse.current.y * 0.2, dist);
+    camera.lookAt(shift, 1.25, 0);
+    controls?.target.set(shift, 1.25, 0);
+  });
+
   const onFloor = (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
     if (editing && placing) onPlace(e.point.x, e.point.z);
   };
+  // la grande table et le tapis remplacent ceux du décor ; le reste du décor reste derrière les personnages
+  const decor = config.items.map((it, i) => ({ it, i })).filter(({ it }) => it.kind !== 'table' && it.kind !== 'rug' && (it.z < -1.2 || Math.abs(it.x) > tableW / 2 + 0.8));
   return (
     <group>
       <color attach="background" args={['#14110e']} />
-      <ambientLight intensity={0.55} color="#ffe8c8" />
-      <directionalLight position={[3, 8, 6]} intensity={0.9} castShadow />
+      <ambientLight intensity={0.5} color="#ffe8c8" />
+      <hemisphereLight args={['#fff1dc', '#3a2020', 0.5]} />
+      <directionalLight position={[2.5, 6, 6]} intensity={1.6} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0005}
+        shadow-camera-left={-7} shadow-camera-right={7} shadow-camera-top={5} shadow-camera-bottom={-1} />
+      <directionalLight position={[-4, 3, 4]} intensity={0.5} color="#bcd4ff" />
       <mesh rotation-x={-Math.PI / 2} receiveShadow onClick={onFloor} userData={{ floor: true }}>
         <planeGeometry args={[W, D]} />
         <meshStandardMaterial map={tex} roughness={config.floor === 'marbre' ? 0.25 : 0.8} />
@@ -180,7 +330,6 @@ export function PalaceRoom({ owner, config, avatars, mySid, editing, placing, on
       <mesh position={[0, H / 2, -D / 2]} receiveShadow><boxGeometry args={[W, H, 0.2]} /><meshStandardMaterial color={config.wall} /></mesh>
       <mesh position={[-W / 2, H / 2, 0]} receiveShadow><boxGeometry args={[0.2, H, D]} /><meshStandardMaterial color={config.wall} /></mesh>
       <mesh position={[W / 2, H / 2, 0]} receiveShadow><boxGeometry args={[0.2, H, D]} /><meshStandardMaterial color={config.wall} /></mesh>
-      {/* boiseries et corniche */}
       <mesh position={[0, 0.5, -D / 2 + 0.12]}><boxGeometry args={[W, 1, 0.05]} /><meshStandardMaterial color="#4d2f1b" /></mesh>
       <mesh position={[0, H - 0.1, -D / 2 + 0.12]}><boxGeometry args={[W, 0.2, 0.08]} /><meshStandardMaterial color="#c9a15b" /></mesh>
       {[-4, 4].map((x) => (
@@ -189,17 +338,23 @@ export function PalaceRoom({ owner, config, avatars, mySid, editing, placing, on
           <mesh position={[0, 0, 0.03]}><boxGeometry args={[0.06, 1.8, 0.02]} /><meshStandardMaterial color="#c9a15b" /></mesh>
         </group>
       ))}
-      {/* porte de sortie */}
-      <group position={[0, 0, D / 2 - 0.1]} onClick={(e) => { e.stopPropagation(); onExit(); }}>
-        <mesh position={[0, 0.02, 0]}><boxGeometry args={[1.6, 0.03, 0.8]} /><meshStandardMaterial color={color} emissive={color} emissiveIntensity={0.4} /></mesh>
-      </group>
-      {config.items.map((it, i) => (
+      {decor.map(({ it, i }) => (
         <group key={i} position={[it.x, 0, it.z]} rotation-y={it.rot}
           onClick={(e) => { if (editing && !placing) { e.stopPropagation(); onRemove(i); } else if (editing && placing) { e.stopPropagation(); onPlace(e.point.x, e.point.z); } }}>
           <PalaceItemModel item={it} color={color} />
         </group>
       ))}
-      {avatars.map((a) => <DiplomatAvatar key={a.sid} a={a} isMe={a.sid === mySid} inPalace />)}
+      {/* tapis et longue table de négociation */}
+      <mesh position={[0, 0.01, 0.3]} receiveShadow><boxGeometry args={[tableW + 1.6, 0.02, 3.2]} /><meshStandardMaterial color="#7a2e2e" /></mesh>
+      <group position={[0, 0, TABLE.z]}>
+        <mesh position={[0, TABLE.h - 0.04, 0]} castShadow receiveShadow><boxGeometry args={[tableW, 0.08, TABLE.d]} /><meshStandardMaterial color="#6b4226" roughness={0.5} /></mesh>
+        <mesh position={[0, TABLE.h - 0.4, TABLE.d / 2 - 0.04]} castShadow><boxGeometry args={[tableW - 0.1, 0.72, 0.05]} /><meshStandardMaterial color="#4d2f1b" /></mesh>
+        <mesh position={[0, TABLE.h - 0.25, TABLE.d / 2 - 0.01]}><boxGeometry args={[tableW - 0.1, 0.06, 0.02]} /><meshStandardMaterial color="#c9a15b" metalness={0.6} roughness={0.3} /></mesh>
+        <mesh position={[0, TABLE.h + 0.002, 0.05]} receiveShadow><boxGeometry args={[tableW - 0.3, 0.006, TABLE.d - 0.3]} /><meshStandardMaterial color="#2f5a3c" roughness={0.9} /></mesh>
+      </group>
+      {order.map((e, i) => (
+        <Seat key={e.a.sid} entry={e} x={xs[i]} puppet={puppets(e.a.power)} isMe={e.a.sid === mySid} speakerX={speakerX} />
+      ))}
     </group>
   );
 }

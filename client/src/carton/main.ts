@@ -86,6 +86,18 @@ if (qs.has('char')) cfg.char = qs.get('char')!;
 if (qs.has('power')) cfg.power = qs.get('power') as PowerId;
 if (qs.has('st')) cfg.stickers[cfg.char] = qs.get('st')!.split(',').filter(Boolean).map((t) => { const [id, x, y, s, r] = t.split(':'); return { id, x: +x, y: +y, s: +(s || 1), r: +(r || 0) }; });
 const save = () => { if (!qs.has('t')) localStorage.setItem('carton.cfg', JSON.stringify(cfg)); };
+// dans le jeu (fenêtre intégrée) : la puissance est celle du joueur, et on valide son personnage pour la partie
+const embed = qs.has('embed');
+if (embed) {
+  document.body.classList.add('embed');
+  document.getElementById('powers')!.style.display = 'none';
+  const head = document.querySelector('header')!;
+  head.querySelector('h1')!.textContent = 'Ton négociateur';
+  const ok = document.createElement('button');
+  ok.className = 'on'; ok.textContent = '✅ C’est moi !'; ok.style.marginLeft = 'auto';
+  ok.addEventListener('click', () => parent.postMessage({ type: 'carton:save', puppet: { char: cfg.char, stickers: (cfg.stickers[cfg.char] ?? []).map(({ id, x, y, s, r }) => ({ id, x, y, s, r })) } }, location.origin));
+  head.appendChild(ok);
+}
 
 // ---------- accessoires posés ----------
 const SDEF = new Map(STICKERS.map((d) => [d.id, d]));
