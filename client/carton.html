@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Négociateur Muppet · test</title>
+    <title>Négociateur en carton · test</title>
     <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700&family=Inter:wght@400;600&display=swap" rel="stylesheet" />
     <style>
       * { box-sizing: border-box; }
@@ -20,7 +20,7 @@
       select { background: #2a1a1e; color: #f3ead8; border: 1px solid #4a2f35; border-radius: 8px; padding: 5px 6px; font: inherit; max-width: 200px; }
       button:disabled { opacity: .4; cursor: default; }
       [data-power] span { width: 12px; height: 12px; border-radius: 50%; background: var(--c); border: 1px solid #0006; }
-      [data-power] { padding: 4px 8px; font-size: 12px; }
+      [data-power], [data-char] { padding: 4px 8px; font-size: 12px; }
       kbd { font: 600 10px Inter; background: #0004; border-radius: 4px; padding: 1px 4px; }
       footer { display: flex; gap: 14px; align-items: center; padding: 8px 12px; background: #1d1114; border-top: 1px solid #3a2328; flex-wrap: wrap; }
       .meterbox { width: 90px; height: 8px; background: #0006; border-radius: 4px; overflow: hidden; }
@@ -33,8 +33,9 @@
   <body>
     <div id="app">
       <header>
-        <h1>Négociateur Muppet</h1>
+        <h1>Négociateur en carton</h1>
         <div class="row" id="powers"></div>
+        <div class="row" id="chars"></div>
       </header>
       <div id="stage"><div id="toast"></div></div>
       <footer>
@@ -47,14 +48,14 @@
           <div class="meterbox"><div id="meter"></div></div>
         </div>
         <div class="row">
-          <label class="hint">Ampleur du tissu <input id="slack" type="range" min="0" max="2" step="0.1" value="1" /></label>
-          <button id="bones">🦴 Squelette</button>
-          <span class="hint" id="manual"></span>
-          <button id="auto">↺ Rendre l'auto</button>
+          <label class="hint">Chapeau <select id="hat"></select></label>
+          <label class="hint">Moustache <select id="must"></select></label>
+          <label class="hint">Cheveux <select id="hair"></select></label>
+          <label class="hint">Lunettes <select id="glasses"></select></label>
         </div>
-        <span class="hint">Clic sur un bras ou la tête puis glisser pour le diriger · glisser ailleurs pour tourner la caméra · Échap : tout en auto</span>
+        <span class="hint">Glisser pour tourner autour du personnage · touches 1 à 7 : émotions · Espace : démo parole</span>
       </footer>
     </div>
-    <script type="module" src="/src/muppet/main.ts"></script>
+    <script type="module" src="/src/carton/main.ts"></script>
   </body>
 </html>

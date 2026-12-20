@@ -1,0 +1,250 @@
+// Banc d'essai du négociateur en carton (fenêtre pop-up indépendante du jeu).
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { Cutout } from './Cutout';
+import { CHARACTERS, EMOTIONS, type Emotion, type Face } from './characters';
+import { S } from './sketch';
+import { HATS, MUSTACHES, HAIRS, GLASSES, buildHat, buildMustache, buildHair, buildGlasses, buildBadge, type Hat, type Mustache, type Hair, type Glasses } from './accessories';
+import { drawFlag, POWERS, type PowerId } from './flags';
+
+const DESK = { hw: 1.4, top: 0.06, back: 0.6, front: 1.4 };
+const Y0 = -0.6;          // pied de la découpe, caché derrière le bureau
+const STEP = 1 / 10;      // mouvements image par image (10 images/s), comme en animation papier
+
+// ---------- scène ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.3;
+document.getElementById('stage')!.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
+camera.position.set(0, 1.12, 3.1);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.74, 0.3);
+controls.enableDamping = true;
+controls.minDistance = 1.4; controls.maxDistance = 7;
+controls.maxPolarAngle = Math.PI * 0.62;
+controls.update();
+
+function curtainTexture() {
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 512;
+  const g = c.getContext('2d')!;
+  for (let x = 0; x < 1024; x++) {
+    const k = 0.5 + 0.5 * Math.sin((x / 1024) * Math.PI * 2 * 14) * 0.8 + 0.2 * Math.sin((x / 1024) * Math.PI * 2 * 37);
+    g.fillStyle = `hsl(352, 62%, ${12 + k * 22}%)`; g.fillRect(x, 0, 1, 512);
+  }
+  const v = g.createLinearGradient(0, 0, 0, 512); v.addColorStop(0, 'rgba(0,0,0,0.55)'); v.addColorStop(0.5, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.35)');
+  g.fillStyle = v; g.fillRect(0, 0, 1024, 512);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const curtain = new THREE.Mesh(new THREE.PlaneGeometry(16, 6), new THREE.MeshStandardMaterial({ map: curtainTexture(), roughness: 1 }));
+curtain.position.set(0, 1.4, -1.6); curtain.receiveShadow = true;
+scene.add(curtain);
+
+function woodTexture() {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 128;
+  const g = c.getContext('2d')!;
+  for (let y = 0; y < 128; y++) { g.fillStyle = `hsl(24, 45%, ${24 + 6 * Math.sin(y * 0.35 + Math.sin(y * 0.05) * 4) + Math.random() * 2}%)`; g.fillRect(0, y, 512, 1); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
+}
+const wood = new THREE.MeshStandardMaterial({ map: woodTexture(), roughness: 0.55 });
+const deskD = DESK.front - DESK.back;
+const desk = new THREE.Mesh(new THREE.BoxGeometry(DESK.hw * 2, 1.0, deskD), wood);
+desk.position.set(0, DESK.top - 0.5, (DESK.front + DESK.back) / 2); desk.receiveShadow = true; desk.castShadow = true;
+scene.add(desk);
+const rail = new THREE.Mesh(new THREE.BoxGeometry(DESK.hw * 2 + 0.1, 0.06, 0.08), new THREE.MeshStandardMaterial({ color: '#c9a24a', metalness: 0.8, roughness: 0.3 }));
+rail.position.set(0, 0.03, DESK.front + 0.02); scene.add(rail);
+const blotter = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.012, 0.42), new THREE.MeshStandardMaterial({ color: '#2f5a3c', roughness: 0.9 }));
+blotter.position.set(0, DESK.top + 0.006, DESK.back + 0.35); blotter.receiveShadow = true; scene.add(blotter);
+
+scene.add(new THREE.HemisphereLight('#fff1dc', '#3a2020', 1.0));
+const key = new THREE.DirectionalLight('#fff2dd', 2.4);
+key.position.set(1.6, 3.2, 3); key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+Object.assign(key.shadow.camera, { left: -2.5, right: 2.5, top: 3, bottom: -1, near: 0.5, far: 12 });
+key.shadow.bias = -0.0005; key.shadow.radius = 3;
+scene.add(key);
+const fill = new THREE.DirectionalLight('#bcd4ff', 0.6); fill.position.set(-3, 1.5, 2); scene.add(fill);
+const rim = new THREE.DirectionalLight('#ffffff', 1.2); rim.position.set(-1, 2.5, -3); scene.add(rim);
+
+const cut = new Cutout();
+cut.root.position.set(0, Y0, 0.3);
+scene.add(cut.root);
+
+// ---------- réglages du personnage (retenus d'une visite à l'autre) ----------
+interface Cfg { char: string; power: PowerId; hat: Hat; must: Mustache; hair: Hair; glasses: Glasses }
+const qs = new URLSearchParams(location.search);
+const cfg: Cfg = { char: 'diplomate', power: 'FRA', hat: 'aucun', must: 'aucune', hair: 'aucuns', glasses: 'aucunes', ...JSON.parse(localStorage.getItem('carton.cfg') ?? '{}') };
+for (const k of ['char', 'power', 'hat', 'must', 'hair', 'glasses'] as const) if (qs.has(k)) (cfg as unknown as Record<string, string>)[k] = qs.get(k)!;
+const save = () => localStorage.setItem('carton.cfg', JSON.stringify(cfg));
+
+function rebuildAccessories() {
+  const s = cut.slots;
+  for (const g of Object.values(s)) g.clear();
+  const accent = POWERS[cfg.power].fur;
+  s.hat.add(buildHat(cfg.hat, accent));
+  s.must.add(buildMustache(cfg.must));
+  s.hair.add(buildHair(cfg.hair));
+  s.glasses.add(buildGlasses(cfg.glasses, s.glasses.userData.dx, s.glasses.userData.r));
+  s.badge.add(buildBadge(drawFlag(cfg.power)));
+}
+function apply() {
+  const def = CHARACTERS.find((c) => c.id === cfg.char) ?? CHARACTERS[0];
+  if (cut.def !== def) cut.setCharacter(def);
+  rebuildAccessories();
+  document.querySelectorAll<HTMLButtonElement>('[data-power]').forEach((b) => b.classList.toggle('on', b.dataset.power === cfg.power));
+  document.querySelectorAll<HTMLButtonElement>('[data-char]').forEach((b) => b.classList.toggle('on', b.dataset.char === def.id));
+  for (const k of ['hat', 'must', 'hair', 'glasses'] as const) ($(k) as HTMLSelectElement).value = cfg[k];
+  save();
+}
+
+// ---------- parole : micro ou démo ----------
+let demo = false, micOn = false, micLevel = 0;
+let analyser: AnalyserNode | null = null; let micStream: MediaStream | null = null;
+const buf = new Float32Array(1024);
+let audioCtx: AudioContext | null = null;
+async function openMic() {
+  micStream?.getTracks().forEach((t) => t.stop());
+  const id = ($('micSelect') as HTMLSelectElement).value;
+  micStream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: id ? { exact: id } : undefined, echoCancellation: true, noiseSuppression: true } });
+  audioCtx ??= new AudioContext();
+  await audioCtx.resume();
+  analyser = audioCtx.createAnalyser(); analyser.fftSize = 1024;
+  audioCtx.createMediaStreamSource(micStream).connect(analyser);
+}
+async function toggleMic() {
+  if (micOn) { micStream?.getTracks().forEach((t) => t.stop()); micStream = null; analyser = null; micOn = false; refreshTalkButtons(); return; }
+  try { await openMic(); micOn = true; demo = false; await listMics(); }
+  catch (e) { alertBox(`Micro indisponible : ${(e as Error).message}`); }
+  refreshTalkButtons();
+}
+/** Remplit la liste des micros ; le choix est retenu d'une visite à l'autre. */
+async function listMics() {
+  const sel = $('micSelect') as HTMLSelectElement;
+  const saved = localStorage.getItem('carton.mic') ?? '';
+  const devs = (await navigator.mediaDevices?.enumerateDevices?.() ?? []).filter((d) => d.kind === 'audioinput');
+  sel.innerHTML = `<option value="">Micro par défaut</option>` + devs.filter((d) => d.deviceId && d.deviceId !== 'default')
+    .map((d, i) => `<option value="${d.deviceId}">${(d.label || `Micro ${i + 1}`).replace(/</g, '&lt;')}</option>`).join('');
+  sel.value = [...sel.options].some((o) => o.value === saved) ? saved : '';
+}
+let micGain = Number(localStorage.getItem('carton.gain') ?? '1');
+let syl = { start: 0, dur: 0.15, amp: 0, left: 0, pauseUntil: 0 };
+function demoLevel(t: number) {
+  if (t < syl.pauseUntil) return 0;
+  if (t > syl.start + syl.dur) {
+    if (syl.left <= 0) { syl.left = 4 + Math.floor(Math.random() * 9); syl.pauseUntil = t + 0.35 + Math.random() * 0.6; return 0; }
+    syl = { ...syl, start: t + Math.random() * 0.05, dur: 0.1 + Math.random() * 0.14, amp: 0.45 + Math.random() * 0.55, left: syl.left - 1 };
+  }
+  const ph = (t - syl.start) / syl.dur;
+  return ph < 0 ? 0 : syl.amp * Math.pow(Math.sin(Math.PI * ph), 0.7);
+}
+function speechLevel(t: number) {
+  if (analyser) {
+    analyser.getFloatTimeDomainData(buf);
+    let s = 0; for (const x of buf) s += x * x;
+    const lv = Math.min(1, Math.max(0, (Math.sqrt(s / buf.length) * micGain - 0.012) * 9));
+    micLevel = lv > micLevel ? lv : micLevel * 0.8;
+    return micLevel;
+  }
+  return demo ? demoLevel(t) : 0;
+}
+
+// ---------- interface ----------
+function $(id: string) { return document.getElementById(id)!; }
+function alertBox(msg: string) { const el = $('toast'); el.textContent = msg; el.classList.add('show'); setTimeout(() => el.classList.remove('show'), 3500); }
+$('powers').innerHTML = (Object.keys(POWERS) as PowerId[]).map((p) =>
+  `<button data-power="${p}" title="${POWERS[p].name}" style="--c:${POWERS[p].fur}"><span></span>${POWERS[p].name}</button>`).join('');
+$('powers').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest('button'); if (b?.dataset.power) { cfg.power = b.dataset.power as PowerId; apply(); } });
+$('chars').innerHTML = CHARACTERS.map((c) => `<button data-char="${c.id}">${c.name}</button>`).join('');
+$('chars').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest('button'); if (b?.dataset.char) { cfg.char = b.dataset.char; apply(); } });
+const opts = (o: Record<string, string>) => Object.entries(o).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+$('hat').innerHTML = opts(HATS); $('must').innerHTML = opts(MUSTACHES); $('hair').innerHTML = opts(HAIRS); $('glasses').innerHTML = opts(GLASSES);
+for (const k of ['hat', 'must', 'hair', 'glasses'] as const) $(k).addEventListener('change', (e) => { (cfg as unknown as Record<string, string>)[k] = (e.target as HTMLSelectElement).value; apply(); });
+$('emotions').innerHTML = EMOTIONS.map((e) => `<button data-emo="${e.id}"><kbd>${e.key}</kbd>${e.label}</button>`).join('');
+let emotion: Emotion = 'neutre';
+function setEmotion(e: Emotion) { emotion = e; document.querySelectorAll<HTMLButtonElement>('[data-emo]').forEach((b) => b.classList.toggle('on', b.dataset.emo === e)); }
+$('emotions').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest('button'); if (b?.dataset.emo) setEmotion(b.dataset.emo as Emotion); });
+$('mic').addEventListener('click', toggleMic);
+$('micSelect').addEventListener('change', async () => {
+  localStorage.setItem('carton.mic', ($('micSelect') as HTMLSelectElement).value);
+  if (micOn) { try { await openMic(); } catch (e) { alertBox(`Micro indisponible : ${(e as Error).message}`); } }
+});
+($('gain') as HTMLInputElement).value = String(micGain);
+$('gain').addEventListener('input', (e) => { micGain = Number((e.target as HTMLInputElement).value); localStorage.setItem('carton.gain', String(micGain)); });
+navigator.mediaDevices?.addEventListener?.('devicechange', () => { void listMics(); });
+void listMics();
+$('demo').addEventListener('click', () => { demo = !demo; if (demo && micOn) void toggleMic(); refreshTalkButtons(); });
+function refreshTalkButtons() { $('mic').classList.toggle('on', micOn); $('demo').classList.toggle('on', demo); }
+window.addEventListener('keydown', (e) => {
+  if ((e.target as HTMLElement).tagName === 'SELECT') return;
+  const em = EMOTIONS.find((x) => x.key === e.key); if (em) setEmotion(em.id);
+  if (e.key === ' ') { demo = !demo; refreshTalkButtons(); e.preventDefault(); }
+});
+function resize() {
+  const el = $('stage'); const w = el.clientWidth, h = el.clientHeight;
+  renderer.setSize(w, h); camera.aspect = w / h; camera.fov = w / h < 0.8 ? 38 : 30; camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+
+// ---------- animation image par image ----------
+const hash = (n: number) => { const x = Math.sin(n * 127.1) * 43758.5453; return x - Math.floor(x); };
+const meter = $('meter') as HTMLDivElement;
+let talkAvg = 0, blinkAt = 2, blinkUntil = 0, lastStep = -1, lookAt = 0, look = 0;
+const face: Face = { emo: 'neutre', mouth: 0, blink: false, look: 0 };
+/** Pose du carton selon l'émotion et la parole (calculée seulement à chaque image de l'animation). */
+function boardPose(t: number, talk: number) {
+  const k = { x: 0, y: 0, rx: 0, ry: 0.12 * Math.sin(t * 0.6), rz: 0 };
+  k.y += talk * 0.025 * Math.abs(Math.sin(t * 9)); k.rz += talk * 0.025 * Math.sin(t * 3.1);
+  switch (emotion) {
+    case 'joie': k.y += 0.03 * Math.abs(Math.sin(t * 5)); k.rz += 0.05 * Math.sin(t * 2.5); break;
+    case 'colere': k.rx -= 0.07; k.x += 0.012 * Math.sin(t * 31); k.rz += 0.012 * Math.sin(t * 27); break;
+    case 'tristesse': k.rx -= 0.05; k.y -= 0.06; k.rz += 0.07; k.ry *= 0.3; break;
+    case 'surprise': k.y += 0.06; k.rx += 0.08; break;
+    case 'mefiance': k.ry = 0.5 + 0.04 * Math.sin(t * 0.8); k.rz -= 0.04; break;
+    case 'rire': k.y += 0.04 * Math.abs(Math.sin(t * 8)); k.rz += 0.08 * Math.sin(t * 8); k.rx += 0.04; break;
+  }
+  return k;
+}
+function frame(t: number, dt: number) {
+  const lv = qs.has('talk') ? Number(qs.get('talk')) : speechLevel(t);
+  talkAvg += (lv - talkAvg) * (1 - Math.exp(-4 * dt));
+  meter.style.width = `${Math.round(lv * 100)}%`;
+  const step = Math.floor(t / STEP);
+  if (step !== lastStep) {
+    lastStep = step;
+    // une nouvelle image : nouvelle pose, nouvelle bouche, nouveau tremblé du trait
+    const k = boardPose(step * STEP, Math.min(1, talkAvg * 2));
+    const j = (n: number, a: number) => (hash(step * 13 + n) - 0.5) * a;  // petit décalage « fait main »
+    cut.root.position.set(k.x + j(1, 0.006), Y0 + k.y + j(2, 0.006), 0.3);
+    cut.root.rotation.set(k.rx + j(3, 0.012), k.ry + j(4, 0.02), k.rz + j(5, 0.012));
+    face.emo = emotion;
+    face.mouth = lv < 0.08 ? 0 : lv < 0.3 ? 1 : lv < 0.6 ? 2 : 3;
+    if (t > blinkAt) { blinkUntil = t + 0.15; blinkAt = t + 2.5 + Math.random() * 3.5; }
+    face.blink = t < blinkUntil;
+    if (t > lookAt) { look = emotion === 'mefiance' ? -0.9 : [0, 0, -0.5, 0.5][Math.floor(Math.random() * 4)]; lookAt = t + 1 + Math.random() * 2.5; }
+    face.look = emotion === 'mefiance' ? -0.9 : look;
+    cut.draw(face, Math.floor(t / 0.125) % 3, t);
+  }
+  controls.update();
+  renderer.render(scene, camera);
+}
+
+apply();
+setEmotion((qs.get('emo') as Emotion) ?? 'neutre');
+refreshTalkButtons(); resize();
+if (qs.has('t')) {
+  // pose figée pour les captures
+  const T = Number(qs.get('t'));
+  if (qs.has('cam')) { const [x, y, z] = qs.get('cam')!.split(',').map(Number); camera.position.set(x, y, z); }
+  blinkAt = 1e9; lookAt = 1e9;
+  frame(T, 1 / 60);
+  (window as unknown as { __ready: boolean }).__ready = true;
+} else {
+  let last = performance.now() / 1000;
+  renderer.setAnimationLoop(() => { const now = performance.now() / 1000; const dt = Math.min(0.05, now - last); last = now; frame(now, dt); });
+}
+(window as unknown as { __carton: unknown }).__carton = { cut, camera, S };
