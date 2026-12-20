@@ -204,8 +204,10 @@ export const STICKERS: StickerDef[] = [
 ];
 
 /** Dessine un accessoire : contours + détails (le fond papier est déjà posé). */
-export function drawSticker(pen: Pen, d: StickerDef) {
+export function drawSticker(pen: Pen, d: StickerDef, color?: string) {
   if (!d.custom) for (const p of d.polys) { pen.fill(p); }
+  // couleur du pays : un lavis de crayon de couleur et quelques hachures, sous l'encre
+  if (color && !d.custom) for (const p of d.polys) { pen.wash(p, color, 0.32); pen.hatch(p, { gap: 9, angle: 0.9, color, alpha: 0.45, w: 2 }); }
   if (!d.custom) for (const p of d.polys) { pen.line(p, { closed: true, w: 3 }); }
   d.draw?.(pen);
 }

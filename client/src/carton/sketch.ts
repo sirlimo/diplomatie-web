@@ -112,6 +112,8 @@ export class Pen {
     this.path(densify(pts, 6, true).map(([x, y]) => [this.X(x), this.Y(y)] as P), true);
     g.fill();
   }
+  /** Lavis de crayon de couleur (remplissage translucide) */
+  wash(pts: P[], color: string, alpha: number) { this.g.globalAlpha = alpha; this.fill(pts, color); this.g.globalAlpha = 1; }
   /** Ellipse remplie (yeux, boutons…) */
   dot(x: number, y: number, r: number, ry = r, color = INK) { this.fill(ellipse(x, y, r, ry, 18), color); }
   /** Hachures parallèles limitées à un polygone (et éventuellement à un second). */

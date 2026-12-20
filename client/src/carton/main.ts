@@ -6,7 +6,7 @@ import { CHARACTERS, EMOTIONS, anchors, type Emotion, type Face } from './charac
 import { S } from './sketch';
 import { buildBadge } from './badge';
 import { STICKERS, CATS, bbox, type Cat } from './stickers';
-import { drawFlag, POWERS, type PowerId } from './flags';
+import { drawFlag, POWERS, mapColor, type PowerId } from './flags';
 
 const DESK = { hw: 1.4, top: 0.06, back: 0.6, front: 1.4 };
 const Y0 = -0.6;          // pied de la découpe, caché derrière le bureau
@@ -111,14 +111,14 @@ function relayout() {
 }
 function rebuildStickers() {
   for (const e of placed) { cut.board.remove(e.m.group); e.m.dispose(); }
-  placed = list().filter((p) => SDEF.has(p.id)).map((p) => ({ p, m: new StickerMesh(SDEF.get(p.id)!) }));
+  placed = list().filter((p) => SDEF.has(p.id)).map((p) => ({ p, m: new StickerMesh(SDEF.get(p.id)!, mapColor(cfg.power)) }));
   for (const e of placed) cut.board.add(e.m.group);
   selected = null; relayout();
 }
 function addSticker(id: string, x: number, y: number) {
   const p: Placed = { id, x, y, s: 1, r: 0 };
   list().push(p);
-  const e = { p, m: new StickerMesh(SDEF.get(id)!) };
+  const e = { p, m: new StickerMesh(SDEF.get(id)!, mapColor(cfg.power)) };
   placed.push(e); cut.board.add(e.m.group); relayout(); select(e); save();
 }
 function removeSticker(e: { p: Placed; m: StickerMesh }) {
@@ -154,6 +154,8 @@ function defaultSpot(cat: Cat): [number, number] {
 function apply() {
   const def = CHARACTERS.find((c) => c.id === cfg.char) ?? CHARACTERS[0];
   if (cut.def !== def) { cut.setCharacter(def); rebuildStickers(); }
+  for (const e of placed) e.m.setColor(mapColor(cfg.power));
+  if (thumbPower !== cfg.power) { thumbs.clear(); thumbPower = cfg.power; fillBox(); }
   cut.slots.badge.clear();
   cut.slots.badge.add(buildBadge(drawFlag(cfg.power)));
   document.querySelectorAll<HTMLButtonElement>('[data-power]').forEach((b) => b.classList.toggle('on', b.dataset.power === cfg.power));
@@ -223,10 +225,11 @@ $('chars').addEventListener('click', (e) => { const b = (e.target as HTMLElement
 // boîte à accessoires : onglets + vignettes à glisser sur le personnage (ou à cliquer)
 let cat: Cat = 'chapeaux';
 const thumbs = new Map<string, string>();
+let thumbPower = '';
 function fillBox() {
   $('cats').innerHTML = CATS.map((c) => `<button data-cat="${c.id}" class="${c.id === cat ? 'on' : ''}">${c.label}</button>`).join('');
   $('grid').innerHTML = STICKERS.filter((d) => d.cat === cat).map((d) => {
-    if (!thumbs.has(d.id)) thumbs.set(d.id, stickerThumb(d));
+    if (!thumbs.has(d.id)) thumbs.set(d.id, stickerThumb(d, mapColor(cfg.power)));
     return `<div class="thumb" draggable="true" data-st="${d.id}" title="${d.name}"><img src="${thumbs.get(d.id)}" alt="" draggable="false"><span>${d.name}</span></div>`;
   }).join('');
 }
@@ -277,9 +280,9 @@ function aim(x: number, y: number) {
   ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(ndc, camera);
 }
-/** point visé sur le personnage, en unités de conception (ou null hors du personnage) */
+/** point visé sur la feuille (le personnage et la feuille transparente autour), en unités de conception */
 function onCharacter(): THREE.Vector2 | null {
-  const h = ray.intersectObjects(cut.pieces.children, false)[0];
+  const h = ray.intersectObject(cut.sheet, false)[0];
   if (!h) return null;
   const l = cut.board.worldToLocal(h.point.clone());
   return new THREE.Vector2(l.x / S, l.y / S);
@@ -300,13 +303,14 @@ function onBoardPlane(): THREE.Vector2 | null {
   const l = cut.board.worldToLocal(p);
   return new THREE.Vector2(l.x / S, l.y / S);
 }
-canvas.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer!.dropEffect = 'copy'; });
+canvas.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer!.dropEffect = 'copy'; cut.showSheet(true); });
+canvas.addEventListener('dragleave', () => cut.showSheet(false));
 canvas.addEventListener('drop', (e) => {
-  e.preventDefault();
+  e.preventDefault(); cut.showSheet(false);
   const id = e.dataTransfer!.getData('text/plain'); if (!SDEF.has(id)) return;
   aim(e.clientX, e.clientY);
   const p = onCharacter() ?? onBoardPlane();
-  if (!p || !onCharacter()) { alertBox('Lâche l’accessoire sur le personnage'); return; }
+  if (!p || !onCharacter()) { alertBox('Lâche l’accessoire sur le personnage ou juste à côté'); return; }
   addSticker(id, p.x, p.y);
 });
 let drag: { e: { p: Placed; m: StickerMesh }; dx: number; dy: number } | null = null;
@@ -317,7 +321,7 @@ canvas.addEventListener('pointerdown', (ev) => {
   select(e);
   const p = onBoardPlane(); if (!p) return;
   drag = { e, dx: e.p.x - p.x, dy: e.p.y - p.y };
-  controls.enabled = false; canvas.setPointerCapture(ev.pointerId);
+  controls.enabled = false; canvas.setPointerCapture(ev.pointerId); cut.showSheet(true);
 }, { capture: true });
 canvas.addEventListener('pointermove', (ev) => {
   aim(ev.clientX, ev.clientY);
@@ -331,7 +335,7 @@ canvas.addEventListener('pointerup', (ev) => {
   aim(ev.clientX, ev.clientY);
   // lâché hors du personnage : on le retire
   if (!onCharacter()) { removeSticker(drag.e); alertBox('Accessoire retiré'); } else save();
-  drag = null; controls.enabled = true;
+  drag = null; controls.enabled = true; cut.showSheet(false);
 });
 // molette sur un accessoire : taille (Maj : rotation) ; ailleurs, la molette zoome la caméra
 $('stage').addEventListener('wheel', (ev) => {
