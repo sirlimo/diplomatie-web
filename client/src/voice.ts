@@ -1,6 +1,6 @@
 // Chat vocal de proximité en pair-à-pair (WebRTC), signalisation via Socket.IO.
 // Chaque diplomate n'envoie sa voix qu'aux diplomates du même espace et à portée ; le volume baisse avec la distance.
-import { VOICE_RANGE, type Avatar } from '@diplo/shared';
+import { VOICE_RANGE, type Avatar, type Power } from '@diplo/shared';
 import { socket } from './api';
 import { local } from './localDiplomat';
 
@@ -19,6 +19,11 @@ class Voice {
   private track: MediaStreamTrack | null = null;
   private analyser: AnalyserNode | null = null;
   private avatars: Avatar[] = [];
+  /** tous les diplomates connectés, même ceux qu'on ne voit pas */
+  private roster: { sid: string; power: Power; speaking?: boolean }[] = [];
+  /** conférence de presse : les puissances qui ont la parole, entendues de tous */
+  private press: Power[] | null = null;
+  private lvl = 0;
   private mySid = '';
   private speaking = false;
   enabled = false;
@@ -112,15 +117,35 @@ class Voice {
   }
 
   /** Appelé à chaque mise à jour de présence. */
-  update(avatars: Avatar[], mySid: string) {
+  update(avatars: Avatar[], mySid: string, roster?: { sid: string; power: Power }[]) {
     this.avatars = avatars;
     this.mySid = mySid;
+    if (roster) this.roster = roster;
+  }
+
+  /** Donne la parole à ces puissances, devant tout le monde (null : retour à la voix de proximité). */
+  setPress(powers: Power[] | null) {
+    this.press = powers && powers.length ? powers : null;
+    this.tick();
+  }
+
+  /** Niveau de son propre micro (0..1), pour animer la bouche de son personnage. */
+  level(): number {
+    if (!this.analyser || !this.enabled) return 0;
+    const buf = new Float32Array(this.analyser.fftSize);
+    this.analyser.getFloatTimeDomainData(buf);
+    let s = 0; for (const x of buf) s += x * x;
+    const lv = Math.min(1, Math.max(0, (Math.sqrt(s / buf.length) - 0.012) * 9));
+    this.lvl = lv > this.lvl ? lv : this.lvl * 0.85;
+    return this.lvl;
   }
 
   private me() { return this.avatars.find((a) => a.sid === this.mySid); }
 
-  private audible(a: Avatar): number {
+  private audible(a: Avatar | { sid: string; power: Power }): number {
     const me = this.me();
+    if (this.press && me && (this.press.includes(a.power) || this.press.includes(me.power))) return this.press.includes(a.power) ? 1 : 0.0001;
+    if (!('space' in a)) return 0;
     if (!me || a.space !== me.space) return 0;
     if (me.place !== 'map') return 1;
     const d = Math.hypot(a.x - local.x, a.z - local.z);
@@ -143,15 +168,21 @@ class Voice {
         socket.emit('voice:state', { mic: true, speaking });
       }
     }
-    const others = this.avatars.filter((a) => a.sid !== this.mySid);
+    // les diplomates qu'on voit, plus ceux qu'on ne voit pas (dans un palais, un espace fermé) : seulement pour la presse
+    const seen = new Set(this.avatars.map((a) => a.sid));
+    const others: (Avatar | { sid: string; power: Power })[] = [
+      ...this.avatars.filter((a) => a.sid !== this.mySid),
+      ...this.roster.filter((r) => r.sid !== this.mySid && !seen.has(r.sid)),
+    ];
     for (const a of others) {
       const vol = this.audible(a);
       const wantConnection = vol > 0 || (this.peers.has(a.sid) && this.audibleWide(a));
       if (wantConnection && !this.peers.has(a.sid) && this.mySid < a.sid) this.call(a.sid);
       const p = this.peers.get(a.sid);
       if (!p) continue;
-      p.audio.volume = Math.max(0, Math.min(1, vol));
-      const shouldSend = this.enabled && vol > 0;
+      p.audio.volume = Math.max(0, Math.min(1, vol > 0.001 ? vol : 0));
+      // en conférence de presse, celui qui a la parole est entendu de tous
+      const shouldSend = this.enabled && (vol > 0.001 || (!!this.press && !!me && this.press.includes(me.power)));
       if (shouldSend !== p.sending && p.sender) {
         p.sending = shouldSend;
         p.sender.replaceTrack(shouldSend ? this.track : null).catch(() => {});
@@ -161,9 +192,10 @@ class Voice {
   }
 
   /** Garder la connexion un peu au-delà de la portée pour éviter de la recréer sans arrêt. */
-  private audibleWide(a: Avatar) {
+  private audibleWide(a: Avatar | { sid: string; power: Power }) {
     const me = this.me();
-    if (!me || a.space !== me.space) return false;
+    if (this.press) return true;
+    if (!me || !('space' in a) || a.space !== me.space) return false;
     return me.place !== 'map' || Math.hypot(a.x - local.x, a.z - local.z) < VOICE_RANGE * 2;
   }
 
@@ -218,7 +250,7 @@ class Voice {
 
   /** Diplomates qu'on entend en ce moment. */
   nearby(): Avatar[] {
-    return this.avatars.filter((a) => a.sid !== this.mySid && this.audible(a) > 0);
+    return this.avatars.filter((a) => a.sid !== this.mySid && this.audible(a) > 0.001);
   }
 }
 

@@ -351,7 +351,7 @@ export class SocialHub {
           if (mine && a.space === mine.space) return true;
           return a.space === `zone:${myPower}`; // on voit qui est chez soi
         });
-        const payload: PresencePayload = { avatars: visible, palaceCounts };
+        const payload: PresencePayload = { avatars: visible, palaceCounts, roster: all.map((a) => ({ sid: a.sid, power: a.power, speaking: !!a.speaking })) };
         s.emit('presence', payload);
       }
     }

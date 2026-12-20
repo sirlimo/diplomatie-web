@@ -1,8 +1,8 @@
 // Gestion des parties : salons, sièges, ordres secrets, échéances, bots, historique.
 import crypto from 'node:crypto';
 import {
-  MAP, POWERS, PROV, botOrders, initialState, phaseName, powersToAct, processPhase, provOf, writeJournal,
-  type GameState, type Order, type PhaseRecord, type Power, type Social,
+  MAP, POWERS, PROV, botOrders, sanitizePuppet, initialState, phaseName, powersToAct, processPhase, provOf, writeJournal,
+  type GameState, type Order, type PhaseRecord, type Power, type PuppetCfg, type Social,
 } from '@diplo/shared';
 import { loadGames, saveGame, type User } from './store';
 
@@ -33,6 +33,8 @@ export interface Game {
   /** Bac à sable : puissance que le créateur incarne en ce moment (il les contrôle toutes). */
   sandboxPower?: Power;
   social?: Social;
+  /** Personnages en carton des joueurs, par puissance. */
+  puppets?: Partial<Record<Power, PuppetCfg>>;
 }
 
 /** Ce qu'un client a le droit de voir (les ordres des autres restent secrets). */
@@ -179,18 +181,22 @@ export class GameManager {
   join(g: Game, user: User, power: Power | 'random', code?: string) {
     if (g.status !== 'lobby') throw new Error('La partie a déjà commencé');
     if (g.visibility === 'private' && code !== g.inviteCode && g.createdBy !== user.id) throw new Error('Code d\'invitation requis');
-    if (this.powerOf(g, user.id)) this.leave(g, user);
+    const prev = this.powerOf(g, user.id);
+    const puppet = prev ? g.puppets?.[prev] : undefined;   // le personnage suit le joueur s'il change de puissance
+    if (prev) this.leave(g, user);
     const free = POWERS.filter((p) => !g.seats[p] || g.seats[p]!.bot);
     const p = power === 'random' ? free[Math.floor(Math.random() * free.length)] : power;
     if (!p || !free.includes(p)) throw new Error('Cette puissance est déjà prise');
     g.seats[p] = { userId: user.id, name: user.name, bot: false, avatar: user.avatar };
+    g.puppets ??= {};
+    if (puppet) g.puppets[p] = puppet; else delete g.puppets[p];
     this.changed(g);
     return p;
   }
 
   leave(g: Game, user: User) {
     if (g.status !== 'lobby') throw new Error('Impossible de quitter une partie en cours');
-    for (const p of POWERS) if (g.seats[p]?.userId === user.id) delete g.seats[p];
+    for (const p of POWERS) if (g.seats[p]?.userId === user.id) { delete g.seats[p]; delete g.puppets?.[p]; }
     this.changed(g);
   }
 
@@ -302,6 +308,16 @@ export class GameManager {
     } finally {
       this.resolving.delete(g.id);
     }
+  }
+
+  /** Enregistre le personnage en carton du joueur (pour la puissance qu'il incarne). */
+  savePuppet(g: Game, user: User, puppet: unknown) {
+    const power = this.powerOf(g, user.id);
+    if (!power) throw new Error('Réservé aux joueurs de la partie');
+    const clean = sanitizePuppet(puppet);
+    if (!clean) throw new Error('Personnage invalide');
+    (g.puppets ??= {})[power] = clean;
+    this.changed(g);
   }
 
   /** Signale un changement venu d'ailleurs (social). */

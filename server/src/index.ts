@@ -109,6 +109,7 @@ io.on('connection', (socket) => {
   handle<{ id: string; power: Power }>('sandbox:as', (p, user) => games.sandboxAs(gameOf(p.id), user, p.power));
   handle<{ id: string; edit: Parameters<GameManager['sandboxEdit']>[2] }>('sandbox:edit', (p, user) => games.sandboxEdit(gameOf(p.id), user, p.edit));
   handle<{ id: string }>('sandbox:resolve', (p, user) => games.sandboxResolve(gameOf(p.id), user));
+  handle<{ id: string; puppet: unknown }>('puppet:save', (p, user) => games.savePuppet(gameOf(p.id), user, p.puppet));
   handle<{ id: string; on: boolean }>('game:draw', (p, user) => games.voteDraw(gameOf(p.id), user, !!p.on));
 
   // ----- Diplomatie incarnée -----

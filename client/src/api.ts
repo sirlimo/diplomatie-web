@@ -1,5 +1,5 @@
 import { io } from 'socket.io-client';
-import type { FeedItem, GameState, Order, PalaceConfig, PhaseRecord, Pigeon, Power, Treaty } from '@diplo/shared';
+import type { FeedItem, GameState, Order, PalaceConfig, PhaseRecord, Pigeon, Power, PuppetCfg, Treaty } from '@diplo/shared';
 
 export const socket = io({ withCredentials: true, autoConnect: false });
 
@@ -52,6 +52,8 @@ export interface GameView {
   toAct: Power[];
   options?: { pigeonInterception: boolean; sandbox?: boolean };
   social?: SocialView;
+  /** personnages en carton des joueurs, par puissance */
+  puppets?: Partial<Record<Power, PuppetCfg>>;
 }
 
 export interface SocialView {
