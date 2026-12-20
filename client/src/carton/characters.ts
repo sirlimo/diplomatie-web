@@ -29,6 +29,7 @@ export interface CharDef {
   hairStyle: 'hachures' | 'boucles' | 'blanc';
   /** pièces de silhouette en plus (col relevé, barbe…) */
   extra?: (d: CharDef) => P[][];
+  extraHatch?: boolean;
   costume: (pen: Pen, d: CharDef) => void;
   details?: (pen: Pen, d: CharDef) => void;
   /** hauteur où se pose un chapeau, et zone du badge */
@@ -208,16 +209,16 @@ function drawHair(pen: Pen, d: CharDef, parts: P[][]) {
 export function drawCharacter(pen: Pen, d: CharDef, f: Face, t: number) {
   const e = EXPR[f.emo];
   if (d.back) drawHair(pen, d, d.back(d));
-  if (d.extra) for (const p of d.extra(d)) { pen.fill(p); }
+  // le cou d'abord : les vêtements passent par-dessus
+  const nk = neckPts(d), nb = d.sh.y + d.sh.slope + 8;
+  pen.fill(nk);
+  pen.line([[-d.neck, nb], nk[1]], { w: 3 }); pen.line([[d.neck, nb], nk[2]], { w: 3 });
+  pen.hatch(nk, { clip2: [[-200, d.head.y - d.head.h * 0.55], [200, d.head.y - d.head.h * 0.55], [200, d.head.y - d.head.h * 0.55 - 40], [-200, d.head.y - d.head.h * 0.55 - 30]], gap: 6 });
   const body = bodyPts(d);
   pen.line(body.slice(1, -1), { w: 3.4 });
   d.costume(pen, d);
-  // cou
-  const nk = neckPts(d);
-  pen.fill(nk);
-  pen.line([nk[0], nk[1]], { w: 3 }); pen.line([nk[3], nk[2]], { w: 3 });
-  pen.hatch(nk, { clip2: [[-200, d.head.y - d.head.h * 0.55], [200, d.head.y - d.head.h * 0.55], [200, d.head.y - d.head.h * 0.55 - 40], [-200, d.head.y - d.head.h * 0.55 - 30]], gap: 6 });
-  if (d.extra) for (const p of d.extra(d)) pen.line(p, { w: 3, closed: true });
+  // pièces en plus (col relevé, barbe…) : leur contour suit exactement la découpe
+  if (d.extra) for (const p of d.extra(d)) { pen.fill(p); if (d.extraHatch) pen.hatch(p, { gap: 7, alpha: 0.6 }); pen.line(p, { w: 3, closed: true }); }
   if (d.ears) for (const s of [-1, 1]) {
     const e1 = ear(d, s); pen.fill(e1); pen.line(e1, { w: 3, closed: true });
     pen.line(ellipse(s * d.head.w * 1.0, d.head.y - d.head.h * 0.08, d.ears * 0.28, d.ears * 0.55, 10, s > 0 ? -1.4 : Math.PI - 1.4 + 2.8 - 2.8, s > 0 ? 1.4 : Math.PI + 1.4), { w: 2, passes: 1 });
@@ -231,9 +232,18 @@ export function drawCharacter(pen: Pen, d: CharDef, f: Face, t: number) {
   drawBrows(pen, d, e);
   for (const s of [-1, 1]) drawEye(pen, d, s, f, e);
   drawNose(pen, d);
+  d.details?.(pen, d);   // avant la bouche : la barbe ne doit pas la recouvrir
   drawMouth(pen, d, f, e);
-  d.details?.(pen, d);
   drawExtra(pen, d, e, t);
+}
+
+/** Cheveux plaqués avec une raie sur le côté : calotte qui suit le haut du crâne. */
+function slick(d: CharDef, part = -0.25): P[] {
+  const { y, w, h } = d.head;
+  const cap = headPts(d, 7).filter(([, py]) => py > y + h * 0.28).sort((a, b) => b[0] - a[0]);
+  return [...cap,
+    ...quad([-w * 1.02, y + h * 0.3], [-w * 0.75, y + h * 0.62], [part * w, y + h * 0.8], 8),
+    ...quad([part * w, y + h * 0.8], [w * 0.25, y + h * 0.5], [w * 1.02, y + h * 0.3], 8)];
 }
 
 // ---------- costumes ----------
@@ -356,14 +366,14 @@ const DEFS: CharDef[] = [
     id: 'espion', name: "L'Espion",
     head: { y: 716, w: 80, h: 124, n: 2.3, jaw: 0.68 }, sh: { y: 520, w: 214, slope: 8 }, neck: 26, ears: 18, nose: 'pointu', eyes: 'lourd',
     hairStyle: 'hachures',
-    front: (d) => [[...ellipse(0, d.head.y + 10, d.head.w * 1.04, d.head.h * 1.02, 22, Math.PI * 1.02, -0.02).reverse(), [d.head.w * 0.9, d.head.y + d.head.h * 0.55], [-d.head.w * 0.2, d.head.y + d.head.h * 0.82], [-d.head.w * 0.35, d.head.y + d.head.h * 0.7], [-d.head.w * 0.9, d.head.y + d.head.h * 0.5]]],
+    front: (d) => [slick(d)],
+    extraHatch: true,
     extra: (d) => [-1, 1].map((s) => [[s * (d.neck + 2), d.sh.y - 10], [s * (d.neck + 6), d.head.y - d.head.h * 0.45], [s * (d.neck + 70), d.head.y - d.head.h * 0.62], [s * (d.neck + 110), d.sh.y + 10]] as P[]),
     costume: (pen, d) => {
       lapels(pen, d, 260, 70);
       pen.line([[-d.neck - 10, d.sh.y - 30], [d.neck + 10, d.sh.y - 30]], { w: 2.4 });
       buttons(pen, -40, d.sh.y - 140, 3, 46); buttons(pen, 40, d.sh.y - 140, 3, 46);
       sideShade(pen, d);
-      for (const p of d.extra!(d)) pen.hatch(p, { gap: 7, alpha: 0.6 });
     },
     details: (pen, d) => { for (let k = 0; k < 26; k++) { const x = (pen.rand() - 0.5) * d.head.w * 1.1, y = d.head.y - d.head.h * (0.65 + pen.rand() * 0.25); pen.dot(x, y, 1.5); } },
     hatY: 716 + 124 + 4, badge: [-120, 420],
@@ -383,6 +393,107 @@ const DEFS: CharDef[] = [
     },
     details: (pen, d) => { for (const s of [-1, 1]) for (let k = 0; k < 5; k++) pen.dot(s * (d.head.w * 0.42 + (k % 3) * 9), d.head.y - d.head.h * (0.18 + (k * 0.07)), 2.2); },
     hatY: 708 + 104 + 26, badge: [110, 420],
+  },
+  {
+    id: 'amiral', name: "L'Amiral",
+    head: { y: 716, w: 98, h: 114, n: 2.3, jaw: 0.95 }, sh: { y: 524, w: 240, slope: 6 }, neck: 38, ears: 22, nose: 'rond', eyes: 'lourd',
+    hairStyle: 'blanc',
+    extra: (d) => [[...quad([-d.head.w * 0.95, d.head.y - d.head.h * 0.05], [-d.head.w * 1.05, d.head.y - d.head.h * 1.35], [0, d.head.y - d.head.h * 1.45], 10), ...quad([0, d.head.y - d.head.h * 1.45], [d.head.w * 1.05, d.head.y - d.head.h * 1.35], [d.head.w * 0.95, d.head.y - d.head.h * 0.05], 10), [d.head.w * 0.6, d.head.y - d.head.h * 0.62], [-d.head.w * 0.6, d.head.y - d.head.h * 0.62]]],
+    front: (d) => [slick(d, 0.3)],
+    costume: (pen, d) => {
+      lapels(pen, d, 240, 60);
+      for (const s of [-1, 1]) { buttons(pen, s * 52, d.sh.y - 60, 4, 38); for (let k = 0; k < 3; k++) pen.line([[s * (d.sh.w - 70), d.sh.y - 150 - k * 14], [s * (d.sh.w - 20), d.sh.y - 150 - k * 14]], { w: 3, passes: 1 }); }
+      const anc = (x: number, y: number) => { pen.line([[x, y + 22], [x, y - 22]], { w: 2.6, passes: 1 }); pen.line(quad([x - 16, y - 10], [x, y - 30], [x + 16, y - 10], 6), { w: 2.6, passes: 1 }); pen.line([[x - 10, y + 14], [x + 10, y + 14]], { w: 2.6, passes: 1 }); };
+      anc(-d.neck - 40, d.sh.y - 2); anc(d.neck + 40, d.sh.y - 2);
+      sideShade(pen, d);
+    },
+    details: (pen, d) => {
+      const bd = d.extra!(d)[0]; pen.fill(bd); pen.curls(bd, 50, 9); pen.line(bd, { w: 3, closed: true });
+      const A = anchors(d); pen.fill(ellipse(0, A.mouthY - 4, A.mouthW * 0.64, 28, 18));
+    },
+    hatY: 716 + 114 + 4, badge: [-140, 430],
+  },
+  {
+    id: 'baronne', name: 'La Baronne',
+    head: { y: 722, w: 88, h: 108, n: 2.1, jaw: 0.8 }, sh: { y: 512, w: 210, slope: 18 }, neck: 26, ears: 0, nose: 'crochet', eyes: 'ovale',
+    hairStyle: 'blanc',
+    back: (d) => [bumpy(0, d.head.y + d.head.h * 0.55, d.head.w * 1.25, d.head.h * 0.85, 9, 0.1, -0.3, Math.PI + 0.3, 4), ellipse(0, d.head.y + d.head.h + 40, 44, 36, 24)],
+    costume: (pen, d) => {
+      const shawl: P[] = [[-d.sh.w + 20, d.sh.y - 40], [-d.neck - 10, d.sh.y + d.sh.slope + 6], [0, d.sh.y - 40], [d.neck + 10, d.sh.y + d.sh.slope + 6], [d.sh.w - 20, d.sh.y - 40], [d.sh.w - 40, d.sh.y - 120], [0, d.sh.y - 170], [-d.sh.w + 40, d.sh.y - 120]];
+      pen.fill(shawl); pen.hatch(shawl, { angle: 0.7, gap: 12, alpha: 0.45 }); pen.hatch(shawl, { angle: -0.7, gap: 12, alpha: 0.45 }); pen.line(shawl, { w: 3, closed: true });
+      const br = ellipse(0, d.sh.y - 60, 16, 16, 14); pen.fill(br); pen.line(br, { w: 2.6, closed: true }); pen.dot(0, d.sh.y - 60, 6);
+    },
+    details: (pen, d) => {
+      const A = anchors(d);
+      for (const s of [-1, 1]) pen.line(ellipse(s * A.eyeDX, A.eyeY, A.eyeR * 1.7, A.eyeR * 1.7, 20), { w: 2.4, closed: true, passes: 1 });
+      pen.line([[-A.eyeDX + A.eyeR * 1.7, A.eyeY], [A.eyeDX - A.eyeR * 1.7, A.eyeY]], { w: 2.4, passes: 1 });
+      pen.line(quad([A.eyeDX + A.eyeR * 1.7, A.eyeY], [d.head.w * 1.1, d.head.y - d.head.h * 0.9], [d.head.w * 0.3, d.sh.y - 30], 12), { w: 1.6, passes: 1 });
+      for (let k = 0; k < 3; k++) pen.line([[-d.head.w * 0.5 + k * 8, A.mouthY + 4 - k * 6], [-d.head.w * 0.4 + k * 8, A.mouthY - 2 - k * 6]], { w: 1.6, passes: 1 });
+    },
+    hatY: 722 + 108 + 56, badge: [-120, 400],
+  },
+  {
+    id: 'banquier', name: 'Le Banquier',
+    head: { y: 700, w: 118, h: 104, n: 2, jaw: 1.08 }, sh: { y: 505, w: 262, slope: 0 }, neck: 50, ears: 20, nose: 'rond', eyes: 'point',
+    hairStyle: 'hachures',
+    front: (d) => [slick(d, 0)],
+    costume: (pen, d) => {
+      const y = d.sh.y + d.sh.slope + 14;
+      pen.line([[-d.neck, y], [0, y - 36], [d.neck, y]], { w: 3 });
+      const vest: P[] = [[-70, y - 30], [0, y - 70], [70, y - 30], [90, -10], [-90, -10]];
+      pen.line(vest.slice(0, 4), { w: 3 }); pen.line([vest[0], vest[4]], { w: 3 });
+      buttons(pen, 0, y - 100, 4, 34);
+      pen.line(quad([0, y - 134], [60, y - 190], [100, y - 140], 12), { w: 2, passes: 1 });
+      pen.dot(100, y - 140, 8);
+      pen.line([[-34, y - 30], [34, y - 30], [0, y - 2], [-34, y - 30]], { w: 2.6, closed: true });
+      lapels(pen, d, 240, 80); sideShade(pen, d);
+    },
+    details: (pen, d) => {
+      pen.line(quad([-d.head.w * 0.55, d.head.y - d.head.h * 0.82], [0, d.head.y - d.head.h * 1.02], [d.head.w * 0.55, d.head.y - d.head.h * 0.82], 10), { w: 2.4, passes: 1 });
+      for (const s of [-1, 1]) pen.line(ellipse(s * d.head.w * 0.62, d.head.y - d.head.h * 0.35, 16, 10, 10, 0, Math.PI), { w: 1.6, passes: 1 });
+    },
+    hatY: 700 + 104 + 6, badge: [150, 420],
+  },
+  {
+    id: 'savant', name: 'Le Savant',
+    head: { y: 712, w: 92, h: 118, n: 2.2, jaw: 0.82 }, sh: { y: 512, w: 215, slope: 8 }, neck: 30, ears: 22, nose: 'long', eyes: 'ovale',
+    hairStyle: 'blanc',
+    back: (d) => [bumpy(0, d.head.y + d.head.h * 0.35, d.head.w * 1.65, d.head.h * 1.05, 13, 0.3, -0.25, Math.PI + 0.25, 8)],
+    costume: (pen, d) => {
+      const y = d.sh.y + d.sh.slope + 14;
+      const bow: P[] = [[0, y - 24], [-26, y - 10], [-26, y - 40], [0, y - 27], [26, y - 40], [26, y - 10]];
+      pen.fill(bow); pen.line(bow, { w: 2.8, closed: true });
+      lapels(pen, d, 260, 50);
+      for (let k = 0; k < 3; k++) pen.line([[-d.sh.w * 0.55 + k * 12, d.sh.y - 110], [-d.sh.w * 0.55 + k * 12 + 4, d.sh.y - 60]], { w: 2.4, passes: 1 });
+      sideShade(pen, d);
+    },
+    details: (pen, d) => {
+      const A = anchors(d);
+      for (const s of [-1, 1]) pen.line(quad([s * (A.eyeDX - 26), A.browY + 4], [s * A.eyeDX, A.browY + 30], [s * (A.eyeDX + 30), A.browY + 6], 8), { w: 2, passes: 1 });
+      for (let k = 0; k < 4; k++) pen.line([[-40 + k * 26, d.head.y + d.head.h * 0.6], [-32 + k * 26, d.head.y + d.head.h * 0.64]], { w: 1.6, passes: 1 });
+    },
+    hatY: 712 + 118 * 1.25, badge: [120, 410],
+  },
+  {
+    id: 'reporter', name: 'La Reporter',
+    head: { y: 724, w: 84, h: 104, n: 2.1, jaw: 0.78 }, sh: { y: 512, w: 200, slope: 12 }, neck: 25, ears: 0, nose: 'retrousse', eyes: 'ovale',
+    hairStyle: 'hachures',
+    back: (d) => [[...headPts(d, 14).filter(([, py]) => py > d.head.y - d.head.h * 0.35).sort((a, b) => b[0] - a[0]), [-d.head.w * 1.2, d.head.y - d.head.h * 0.45], [d.head.w * 1.2, d.head.y - d.head.h * 0.45]].map((p, i, a) => i === a.length - 1 ? p : p) as P[]],
+    front: (d) => [[...headPts(d, 6).filter(([, py]) => py > d.head.y + d.head.h * 0.35).sort((a, b) => b[0] - a[0]), ...quad([-d.head.w * 1.02, d.head.y + d.head.h * 0.35], [-d.head.w * 0.2, d.head.y + d.head.h * 0.2], [d.head.w * 0.6, d.head.y + d.head.h * 0.55], 8), [d.head.w * 1.02, d.head.y + d.head.h * 0.4]]],
+    costume: (pen, d) => {
+      const y = d.sh.y + d.sh.slope + 14;
+      const scarf: P[] = [[-d.neck - 18, y + 4], [d.neck + 18, y + 4], [d.neck + 22, y - 30], [-d.neck - 22, y - 30]];
+      pen.fill(scarf); pen.hatch(scarf, { angle: 1.57, gap: 10 }); pen.line(scarf, { w: 3, closed: true });
+      const tail: P[] = [[d.neck - 4, y - 30], [d.neck + 22, y - 30], [d.neck + 34, y - 150], [d.neck + 8, y - 150]];
+      pen.fill(tail); pen.hatch(tail, { angle: 1.57, gap: 10 }); pen.line(tail, { w: 3, closed: true });
+      lapels(pen, d, 220, 46);
+      const pad: P[] = [[-d.sh.w * 0.62, d.sh.y - 100], [-d.sh.w * 0.3, d.sh.y - 100], [-d.sh.w * 0.3, d.sh.y - 170], [-d.sh.w * 0.62, d.sh.y - 170]];
+      pen.line(pad, { w: 2.4, closed: true, passes: 1 }); for (let k = 0; k < 3; k++) pen.line([[-d.sh.w * 0.58, d.sh.y - 120 - k * 16], [-d.sh.w * 0.34, d.sh.y - 120 - k * 16]], { w: 1.4, passes: 1 });
+      pen.line([[-d.sh.w * 0.25, d.sh.y - 90], [-d.sh.w * 0.2, d.sh.y - 175]], { w: 3, passes: 1 });
+      sideShade(pen, d);
+    },
+    details: (pen, d) => { for (const s of [-1, 1]) for (let k = 0; k < 4; k++) pen.dot(s * (d.head.w * 0.4 + (k % 2) * 10), d.head.y - d.head.h * (0.2 + k * 0.06), 2); },
+    hatY: 724 + 104 + 10, badge: [120, 420],
   },
 ];
 
