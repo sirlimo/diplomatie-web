@@ -23,7 +23,7 @@ export function resetPose(P: Pose) {
     pitch: 0, roll: 0, yaw: 0, headTilt: 0, headTurn: 0, headRoll: 0, bob: 0, open: 0.07, smile: 0.15, asym: 0,
     lid: 0.08, lidTilt: 0, lidAsym: 0, brow: 0, browTilt: 0, browAsym: 0, lookX: 0, lookY: 0, pupil: 1,
   });
-  for (let i = 0; i < 2; i++) { const s = i === 0 ? -1 : 1; hand(P.hands[i], s * 0.38, -0.45, 0.42, [0, -1, 0.1], [s * 0.15, 0, 1], 0.35); }
+  for (let i = 0; i < 2; i++) { const s = i === 0 ? -1 : 1; hand(P.hands[i], s * 0.4, -0.45, 0.52, [0, -1, 0.1], [s * 0.15, 0, 1], 0.35); }
 }
 
 export function emotionPose(e: Emotion, P: Pose, t: number, talk: number) {
@@ -78,4 +78,6 @@ export function emotionPose(e: Emotion, P: Pose, t: number, talk: number) {
       if (e === 'neutre' && Math.sin(t * 0.37) > 0.2) hand(R, -0.42 - 0.05 * Math.sin(t * 2.9) * g, -0.4 + 0.25 * g, 0.42, [0.4, 1, 0.3], [0.3, 0.3, 1], 0.2, 0.6);
     }
   }
+  // gabarit agrandi (corps plus haut, bras plus longs) : on étire les cibles des mains
+  for (const h of P.hands) { h.pos.x *= 1.18; h.pos.y = h.pos.y * 1.25 - 0.05; h.pos.z *= 1.1; }
 }
