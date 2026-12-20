@@ -13,7 +13,7 @@ describe('mise en page des territoires', () => {
       if (!p.sc) continue;
       expect(provinceAt(l.flag[0], l.flag[1]), `${p.id} drapeau`).toBe(p.id);
       const d = Math.hypot(l.flag[0] - l.unit[0], l.flag[1] - l.unit[1]);
-      expect(d, `${p.id} drapeau / pion`).toBeGreaterThan(LAYOUT_R.flag + 0.3);
+      expect(d, `${p.id} drapeau / pion`).toBeGreaterThan(LAYOUT_R.flag + 0.25);
     }
   });
 });

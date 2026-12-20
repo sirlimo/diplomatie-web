@@ -254,6 +254,12 @@ function Biplane({ color, propRef }: { color: string; propRef: React.RefObject<T
 }
 
 // ---------- palais sur la carte ----------
+/** Sol sous le palais : le plus haut point de son emprise, pour qu'aucune pente ne le traverse. */
+function palaceGround(x: number, z: number): number {
+  let top = groundAt(x, z);
+  for (const [dx, dz] of [[-0.29, -0.17], [0.29, -0.17], [-0.29, 0.27], [0.29, 0.27]]) top = Math.max(top, groundAt(x + dx, z + dz));
+  return top;
+}
 export function PalaceBuilding({ power, count, closed, onClick }: { power: Power; count: number; closed: boolean; onClick?: () => void }) {
   const [x, z] = PALACE_XZ[power];
   const color = POWER_INFO[power].color;
@@ -261,14 +267,14 @@ export function PalaceBuilding({ power, count, closed, onClick }: { power: Power
   useFrame(({ clock }) => { if (fountain.current) fountain.current.scale.y = 1 + Math.sin(clock.elapsedTime * 6) * 0.15; });
   const stone = '#efe6d2', trim = '#d6c9a8';
   return (
-    <group position={[x, groundAt(x, z), z]} rotation-y={0} scale={0.34} onClick={(e) => { e.stopPropagation(); onClick?.(); }}>
-      {/* parvis et jardins */}
-      <mesh position={[0, 0.02, 0.15]} receiveShadow><boxGeometry args={[1.7, 0.04, 1.3]} /><meshStandardMaterial color="#cfc6ae" flatShading /></mesh>
+    <group position={[x, palaceGround(x, z), z]} rotation-y={0} scale={0.34} onClick={(e) => { e.stopPropagation(); onClick?.(); }}>
+      {/* parvis (socle qui descend dans le relief) et jardins */}
+      <mesh position={[0, -0.13, 0.15]} receiveShadow castShadow><boxGeometry args={[1.7, 0.34, 1.3]} /><meshStandardMaterial color="#cfc6ae" flatShading /></mesh>
       {[-0.65, 0.65].map((hx) => (
         <mesh key={hx} position={[hx, 0.07, 0.62]} castShadow><boxGeometry args={[0.3, 0.08, 0.16]} /><meshStandardMaterial color="#3f7d45" flatShading /></mesh>
       ))}
       <mesh position={[0, 0.06, 0.62]}><cylinderGeometry args={[0.16, 0.18, 0.06, 10]} /><meshStandardMaterial color={trim} flatShading /></mesh>
-      <mesh position={[0, 0.08, 0.62]}><cylinderGeometry args={[0.13, 0.13, 0.02, 10]} /><meshStandardMaterial color="#5aa3d6" /></mesh>
+      <mesh position={[0, 0.093, 0.62]} rotation-x={-Math.PI / 2}><circleGeometry args={[0.13, 10]} /><meshStandardMaterial color="#5aa3d6" roughness={0.3} polygonOffset polygonOffsetFactor={-1} /></mesh>
       <mesh ref={fountain} position={[0, 0.14, 0.62]}><coneGeometry args={[0.03, 0.14, 5]} /><meshStandardMaterial color="#cfe9fb" transparent opacity={0.8} /></mesh>
       {/* ailes */}
       {[-0.52, 0.52].map((wx) => (

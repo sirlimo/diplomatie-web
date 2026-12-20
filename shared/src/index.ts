@@ -7,3 +7,4 @@ export * from './journal';
 export * from './geo';
 export * from './social';
 export * from './layout';
+export * from './openings';

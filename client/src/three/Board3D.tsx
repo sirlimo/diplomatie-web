@@ -10,7 +10,7 @@ import {
 import { ClosedZones, DiplomatAvatar, LocalDiplomatController, PalaceBuilding, Pigeons } from './Diplomats';
 import { PalaceRoom } from './PalaceRoom';
 import { local } from '../localDiplomat';
-import { PALACE_SIZE, RELIEF_DIPLO, RELIEF_ORDERS, fleetPos, geoXZ, layoutOf, setReliefScale, surfaceAt, terrainH, textEm, type LabelSpot } from '@diplo/shared';
+import { PALACE_SIZE, RELIEF_DIPLO, RELIEF_ORDERS, fleetPos, geoXZ, provinceAt, layoutOf, setReliefScale, surfaceAt, terrainH, textEm, type LabelSpot } from '@diplo/shared';
 import { ReliefK, drapedRing, reliefGeometry } from './terrain';
 import { MAP, SEA_H, posOf, type Ring } from '../mapGeo';
 import { Decor } from './Decor';
@@ -514,6 +514,24 @@ function abbrOf(id: string, name: string): string {
 /** Hauteur de caméra au-delà de laquelle on passe aux abréviations. */
 const ABBR_Y = 46;
 
+/** Plus grand agrandissement pour lequel le nom reste entièrement dans sa case. */
+function fitScale(id: string, spot: LabelSpot, w: number, h: number): number {
+  const c = Math.cos(spot.angle), s = Math.sin(spot.angle);
+  const fits = (k: number) => {
+    // le texte occupe ~85 % du rectangle (marges et halo)
+    const W = w * k * 0.85, H = h * k * 0.7;
+    for (let i = 0; i <= 6; i++) for (let j = 0; j <= 2; j++) {
+      const u = (i / 6 - 0.5) * W, v = (j / 2 - 0.5) * H;
+      if (provinceAt(spot.x + u * c + v * s, spot.z - u * s + v * c) !== id) return false;
+    }
+    return true;
+  };
+  if (!fits(1)) return 0.999;
+  let lo = 1, hi = 3;
+  for (let n = 0; n < 8; n++) { const m = (lo + hi) / 2; if (fits(m)) lo = m; else hi = m; }
+  return lo;
+}
+
 /** Hauteur d'un nom posé à plat : au-dessus du plus haut point du sol qu'il recouvre. */
 function labelY(spot: LabelSpot, w: number, h: number): number {
   const c = Math.cos(spot.angle), s = Math.sin(spot.angle);
@@ -549,40 +567,41 @@ function MapLabels() {
       const short = makeMapLabel({ ...spot, lines: [ab] }, sea);
       const fullW = (est - 0.5) * spot.size;
       const ka = Math.min(0.62, Math.max(0.3, fullW / textEm(ab, sea))) ;
-      return { id: p.id, tex, w: w * k, h: h * k, spot, y: labelY(spot, w * k * 1.8, h * k * 1.8), short: { tex: short.tex, w: short.w * ka, h: short.h * ka } };
+      return { id: p.id, tex, w: w * k, h: h * k, spot, y: labelY(spot, w * k * 1.8, h * k * 1.8), fit: fitScale(p.id, spot, w * k, h * k), short: { tex: short.tex, w: short.w * ka, h: short.h * ka } };
     });
   }, [fontsReady, rk]);
   useEffect(() => () => items.forEach((i) => { i.tex.dispose(); i.short.tex.dispose(); }), [items]);
   // de loin, les noms grossissent un peu pour rester lisibles, puis passent aux abréviations
-  const full = useRef<THREE.Group>(null);
-  const abbr = useRef<THREE.Group>(null);
   const refs = useRef<(THREE.Mesh | null)[]>([]);
+  const abbrRefs = useRef<(THREE.Mesh | null)[]>([]);
   const lastK = useRef(0);
   useFrame(({ camera }) => {
     const far = camera.position.y > ABBR_Y;
-    if (full.current) full.current.visible = !far;
-    if (abbr.current) {
-      abbr.current.visible = far;
-      if (far) { const ka = Math.min(1.5, camera.position.y / ABBR_Y); abbr.current.children.forEach((m) => m.scale.setScalar(ka)); }
-    }
     const k = Math.min(1.8, Math.max(1, camera.position.y / 26) ** 0.95);
-    if (Math.abs(k - lastK.current) < 0.01) return;
+    const ka = far ? Math.min(1.5, camera.position.y / ABBR_Y) : Math.min(1.2, k);
+    if (Math.abs(k - lastK.current) < 0.01 && lastK.current) return;
     lastK.current = k;
-    for (const m of refs.current) m?.scale.setScalar(k);
+    // chaque nom passe à son abréviation dès qu'il déborderait de sa case
+    items.forEach((it, i) => {
+      const full = !far && k <= it.fit;
+      const m = refs.current[i], a = abbrRefs.current[i];
+      if (m) { m.visible = full; m.scale.setScalar(k); }
+      if (a) { a.visible = !full; a.scale.setScalar(ka); }
+    });
   });
   return (
     <group>
-      <group ref={full}>
+      <group>
         {items.map((l, i) => (
-          <mesh key={l.id} ref={(m) => { refs.current[i] = m; if (m && lastK.current) m.scale.setScalar(lastK.current); }} position={[l.spot.x, l.y, l.spot.z]} rotation={[-Math.PI / 2, 0, l.spot.angle]} renderOrder={4} raycast={noRay}>
+          <mesh key={l.id} ref={(m) => { refs.current[i] = m; lastK.current = 0; }} position={[l.spot.x, l.y, l.spot.z]} rotation={[-Math.PI / 2, 0, l.spot.angle]} renderOrder={4} raycast={noRay}>
             <planeGeometry args={[l.w, l.h]} />
             <meshBasicMaterial map={l.tex} transparent depthWrite={false} polygonOffset polygonOffsetFactor={-2} toneMapped={false} />
           </mesh>
         ))}
       </group>
-      <group ref={abbr} visible={false}>
-        {items.map((l) => (
-          <mesh key={l.id} position={[l.spot.x, l.y + 0.01, l.spot.z]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={4} raycast={noRay}>
+      <group>
+        {items.map((l, i) => (
+          <mesh key={l.id} ref={(m) => { abbrRefs.current[i] = m; lastK.current = 0; }} visible={false} position={[l.spot.x, l.y + 0.01, l.spot.z]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={4} raycast={noRay}>
             <planeGeometry args={[l.short.w, l.short.h]} />
             <meshBasicMaterial map={l.short.tex} transparent depthWrite={false} polygonOffset polygonOffsetFactor={-2} toneMapped={false} />
           </mesh>

@@ -10,6 +10,7 @@ import { canConvoyUnit, clickProvince, emptyEditor, highlights, setOrder, type E
 import { HistoryTab, JournalTab, OrdersTab, PowersTab, SeatPicker } from './panels/OrderPanels';
 import { DiplomacyPanel } from './panels/DiplomacyPanel';
 import { VoiceWidget } from './panels/VoiceWidget';
+import { OpeningAssistant, PhaseTip } from './panels/Guide';
 import { local } from './localDiplomat';
 import { voice } from './voice';
 
@@ -477,6 +478,11 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
       )}
 
       {canDiplomat && <VoiceWidget toast={toast} />}
+      {my && effMode === 'orders' && !anim && (
+        <OpeningAssistant gameId={id} state={state} my={my} canOrder={canOrder && !isReady}
+          onApply={(orders) => { push(orders); setEditor(emptyEditor); }} />
+      )}
+      <PhaseTip state={state} my={my} canOrder={canOrder} hidden={!!anim || replay !== null || cinema !== null || game.status !== 'active'} />
 
       <div className="toasts">
         {toasts.map((t) => <div key={t.id} className={`toast ${t.kind ?? ''}`}>{t.text}</div>)}

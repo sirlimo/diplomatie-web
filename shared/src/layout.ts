@@ -26,7 +26,7 @@ export interface ProvLayout {
 }
 
 /** Encombrement (rayon monde) des objets dans la vue Ordres. */
-export const LAYOUT_R = { unit: 0.6, flag: 0.26, landmark: 0.45, palace: 0.95 };
+export const LAYOUT_R = { unit: 0.48, flag: 0.26, landmark: 0.45, palace: 0.55 };
 
 /** Largeur estimée d'un texte en em (police à empattements, capitales espacées pour la terre). */
 export function textEm(text: string, sea: boolean): number {
@@ -239,7 +239,7 @@ export function computeLayout(id: string): ProvLayout {
 
   // 3) Drapeau, puis 4) monument : hors du nom et des pions, près du pion.
   const nearUnit = (x: number, z: number) => -Math.hypot(x - unit[0], z - unit[1]) * 0.3;
-  const f = pick(LAYOUT_R.flag, [...pieces, ...obstacles], 0, (x, z) => nearUnit(x, z) - labelPen(x, z, LAYOUT_R.flag) * 6);
+  const f = pick(LAYOUT_R.flag, [...pieces, ...obstacles], 0.5, (x, z) => nearUnit(x, z) + Math.min(clear(x, z), 0.45) * 2 - labelPen(x, z, LAYOUT_R.flag) * 6);
   const flag: Pt = [f.x, f.z];
   const lm = pick(LAYOUT_R.landmark, [...pieces, ...obstacles, { x: flag[0], z: flag[1], r: LAYOUT_R.flag }], 0.1, (x, z) => -labelPen(x, z, LAYOUT_R.landmark) * 6);
   return { unit, flag, landmark: [lm.x, lm.z], label };
