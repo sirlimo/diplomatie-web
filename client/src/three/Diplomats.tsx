@@ -261,7 +261,7 @@ export function PalaceBuilding({ power, count, closed, onClick }: { power: Power
   useFrame(({ clock }) => { if (fountain.current) fountain.current.scale.y = 1 + Math.sin(clock.elapsedTime * 6) * 0.15; });
   const stone = '#efe6d2', trim = '#d6c9a8';
   return (
-    <group position={[x, LAND_H, z]} rotation-y={0} scale={0.34} onClick={(e) => { e.stopPropagation(); onClick?.(); }}>
+    <group position={[x, groundAt(x, z), z]} rotation-y={0} scale={0.34} onClick={(e) => { e.stopPropagation(); onClick?.(); }}>
       {/* parvis et jardins */}
       <mesh position={[0, 0.02, 0.15]} receiveShadow><boxGeometry args={[1.7, 0.04, 1.3]} /><meshStandardMaterial color="#cfc6ae" flatShading /></mesh>
       {[-0.65, 0.65].map((hx) => (
@@ -349,7 +349,7 @@ export function ClosedZones({ state, closed }: { state: GameState; closed: Parti
         for (const h of rings.slice(1)) s.holes.push(new THREE.Path(h.map(([x, y]) => new THREE.Vector2(x, y))));
         return s;
       });
-      const geo = new THREE.ExtrudeGeometry(shapes, { depth: 0.9, bevelEnabled: false });
+      const geo = new THREE.ExtrudeGeometry(shapes, { depth: 1.1, bevelEnabled: false });
       geo.rotateX(-Math.PI / 2);
       geo.translate(0, LAND_H, 0);
       out.push({ power, geo });

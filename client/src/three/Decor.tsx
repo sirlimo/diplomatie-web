@@ -1,13 +1,16 @@
 // Décors iconiques low poly posés sur la carte (tour Eiffel, Big Ben, Kremlin…), montagnes et forêts.
-import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { ARMY_ADJ, CAPITAL, PALACE_XZ, POWERS, PROV, PROVINCES, geoXZ, isNeutralLand, layoutOf, provinceAt, surfaceAt, type Season } from '@diplo/shared';
 import { Puffs } from './UnitModels';
-import { LAND_H } from '../mapGeo';
+import { ReliefK } from './terrain';
 
 const KX = Math.cos((50 * Math.PI) / 180);
-export const geoPos = (lon: number, lat: number, h = LAND_H): [number, number, number] => [(lon - 12) * KX, h, -(lat - 50)];
+export const geoPos = (lon: number, lat: number, h?: number): [number, number, number] => {
+  const x = (lon - 12) * KX, z = -(lat - 50);
+  return [x, h ?? surfaceAt(x, z), z];
+};
 
 const M = ({ c, rough = 0.9 }: { c: string; rough?: number }) => <meshStandardMaterial color={c} flatShading roughness={rough} />;
 
@@ -651,6 +654,7 @@ const ROADS = roadLines();
 const ROAD_GRID = new Set(ROADS.flatMap((l) => l.map(([x, z]) => `${Math.round(x / ROAD_CELL)},${Math.round(z / ROAD_CELL)}`)));
 
 function Roads() {
+  const k = useContext(ReliefK);
   const geo = useMemo(() => {
     const pos: number[] = [], idx: number[] = [];
     const W = 0.035;
@@ -670,7 +674,7 @@ function Roads() {
     g.setIndex(idx);
     g.computeVertexNormals();
     return g;
-  }, []);
+  }, [k]);
   return (
     <mesh geometry={geo} receiveShadow raycast={() => null}>
       <meshStandardMaterial color="#b39a6b" roughness={1} polygonOffset polygonOffsetFactor={-1} side={THREE.DoubleSide} />
@@ -734,15 +738,16 @@ function Forest({ season }: { season: Season }) {
 
 function Instanced({ spots, geo, color }: { spots: TreeSpot[]; geo: THREE.BufferGeometry; color: string }) {
   const ref = useRef<THREE.InstancedMesh>(null);
+  const k = useContext(ReliefK);
   useLayoutEffect(() => {
     const m = new THREE.Matrix4();
     spots.forEach((s, i) => {
-      const y = provinceAt(s.x, s.z) ? 0.32 : 0.256;
+      const y = surfaceAt(s.x, s.z) - 0.01;
       m.compose(new THREE.Vector3(s.x, y, s.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), s.r), new THREE.Vector3(s.s * 0.45, s.s * 0.4, s.s * 0.45));
       ref.current!.setMatrixAt(i, m);
     });
     ref.current!.instanceMatrix.needsUpdate = true;
-  }, [spots]);
+  }, [spots, k]);
   return (
     <instancedMesh ref={ref} args={[geo, undefined, spots.length]} castShadow receiveShadow>
       <meshStandardMaterial color={color} flatShading />
@@ -754,7 +759,7 @@ function Instanced({ spots, geo, color }: { spots: TreeSpot[]; geo: THREE.Buffer
 const SPARSE_LANDMARKS = new Set(['par', 'lon', 'ber', 'mos', 'rom', 'vie', 'con']);
 
 export function Decor({ season, sparse }: { season: Season; sparse?: boolean }) {
-  const snow = season !== 'S';
+  useContext(ReliefK); // reposer les monuments quand le relief change d'échelle
   if (sparse) {
     return (
       <group>
@@ -762,7 +767,7 @@ export function Decor({ season, sparse }: { season: Season; sparse?: boolean }) 
           // vue Ordres : pas de palais affiché, le monument de la capitale prend sa place
           const pw = POWERS.find((w) => CAPITAL[w] === p);
           const [x, z] = pw ? PALACE_XZ[pw] : LANDMARK_SPOTS[p];
-          return <group key={p} position={[x, LAND_H, z]} scale={(l.s ?? 1) * 0.8}>{l.el()}</group>;
+          return <group key={p} position={[x, surfaceAt(x, z), z]} scale={(l.s ?? 1) * 0.8}>{l.el()}</group>;
         })}
       </group>
     );
@@ -773,9 +778,8 @@ export function Decor({ season, sparse }: { season: Season; sparse?: boolean }) 
         const [x, z] = LANDMARK_SPOTS[p];
         // vue Diplomate : décor plus petit et plus plat, pour que les diplomates ressortent
         const k = (l.s ?? 1) * 0.42;
-        return <group key={p} position={[x, LAND_H, z]} scale={[k, k * 0.8, k]}>{l.el()}</group>;
+        return <group key={p} position={[x, surfaceAt(x, z), z]} scale={[k, k * 0.8, k]}>{l.el()}</group>;
       })}
-      {MOUNTAINS.map(([lo, la, s], i) => <At key={`m${i}`} lon={lo} lat={la} s={s * 0.6} ry={i}><group scale={[1, 0.5, 1]}><Mountain snow={snow} /></group></At>)}
       <Roads />
       <Forest season={season} />
     </group>

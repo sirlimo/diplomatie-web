@@ -10,8 +10,9 @@ import {
 import { ClosedZones, DiplomatAvatar, LocalDiplomatController, PalaceBuilding, Pigeons } from './Diplomats';
 import { PalaceRoom } from './PalaceRoom';
 import { local } from '../localDiplomat';
-import { PALACE_SIZE, fleetPos, layoutOf, surfaceAt, textEm, type LabelSpot } from '@diplo/shared';
-import { LAND_H, MAP, SEA_H, heightOf, posOf, type Ring } from '../mapGeo';
+import { PALACE_SIZE, RELIEF_DIPLO, RELIEF_ORDERS, fleetPos, layoutOf, setReliefScale, surfaceAt, terrainH, textEm, type LabelSpot } from '@diplo/shared';
+import { ReliefK, drapedRing, reliefGeometry } from './terrain';
+import { MAP, SEA_H, posOf, type Ring } from '../mapGeo';
 import { Decor } from './Decor';
 import { ArmyModel, ClothFlag, FleetModel, SteamshipModel, TankModel, idleAnim, type UnitAnim } from './UnitModels';
 import { Weather } from './Weather';
@@ -108,6 +109,7 @@ function CameraModes({ mode, cinematic }: { mode: string; cinematic: boolean }) 
   return null;
 }
 
+
 function Inside(props: BoardProps) {
   const me = props.avatars?.find((a) => a.sid === props.mySid);
   const owner = me && me.place !== 'map' ? (me.place.split(':')[1] as Power) : null;
@@ -124,14 +126,18 @@ function Inside(props: BoardProps) {
       );
     }
   }
+  const reliefK = props.mode === 'diplomat' ? RELIEF_DIPLO : RELIEF_ORDERS;
+  setReliefScale(reliefK);
   return (
     <>
       <color attach="background" args={['#0d1b2a']} />
       <fog attach="fog" args={['#0d1b2a', 45, 110]} />
-      <hemisphereLight args={['#dfefff', '#334455', 0.7]} />
-      <directionalLight position={[-12, 30, 16]} intensity={1.6} castShadow shadow-mapSize={[2048, 2048]}
+      <hemisphereLight args={['#dfefff', '#334455', 0.55]} />
+      <directionalLight position={[-22, 20, 12]} intensity={1.9} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004} shadow-normalBias={0.03}
         shadow-camera-left={-30} shadow-camera-right={30} shadow-camera-top={30} shadow-camera-bottom={-30} />
-      <Scene {...props} />
+      <ReliefK.Provider value={reliefK}>
+        <Scene {...props} />
+      </ReliefK.Provider>
       {props.mode === 'diplomat' && <LocalDiplomatController active />}
     </>
   );
@@ -208,10 +214,12 @@ function Water({ onClick }: { onClick?: (x: number, z: number) => void }) {
 }
 
 function Neutral({ onClick }: { onClick?: (x: number, z: number) => void }) {
-  const geo = useMemo(() => extrude(MAP.neutral, LAND_H * 0.8), []);
+  const k = useContext(ReliefK);
+  const geo = useMemo(() => reliefGeometry('neutral', MAP.neutral), [k]);
+  useEffect(() => () => geo.dispose(), [geo]);
   return (
     <mesh geometry={geo} receiveShadow castShadow onClick={(e) => { if (onClick) { e.stopPropagation(); onClick(e.point.x, e.point.z); } }}>
-      <meshStandardMaterial color="#8f8a7c" flatShading roughness={1} />
+      <meshStandardMaterial color="#8f8a7c" flatShading roughness={1} side={THREE.DoubleSide} />
     </mesh>
   );
 }
@@ -222,7 +230,9 @@ function ProvinceTile({ id, state, highlighted, dimmed, hovered, selected, onCli
 }) {
   const p = PROV[id];
   const sea = p.type === 'sea';
-  const geo = useMemo(() => extrude(MAP.provinces[id].polys, sea ? SEA_H : LAND_H), [id, sea]);
+  const k = useContext(ReliefK);
+  const geo = useMemo(() => (sea ? extrude(MAP.provinces[id].polys, SEA_H) : reliefGeometry(id, MAP.provinces[id].polys)), [id, sea, k]);
+  useEffect(() => () => geo.dispose(), [geo]);
   const color = useMemo(() => {
     if (sea) {
       const c = new THREE.Color(hovered && !dimmed ? '#3a87bd' : '#2a6894');
@@ -258,6 +268,7 @@ function ProvinceTile({ id, state, highlighted, dimmed, hovered, selected, onCli
         metalness={sea ? 0.1 : 0}
         transparent={sea}
         opacity={sea ? 0.82 : 1}
+        side={sea ? THREE.FrontSide : THREE.DoubleSide}
         emissive={selected ? '#ffe9a6' : highlighted ? (hovered ? '#fff3b0' : '#ffe9a6') : ownGlow ?? '#000000'}
         emissiveIntensity={highlighted && hovered ? 0.4 : glow || (ownGlow ? 0.28 : 0)}
       />
@@ -267,16 +278,17 @@ function ProvinceTile({ id, state, highlighted, dimmed, hovered, selected, onCli
 
 /** Frontières bien marquées : traits sombres et épais entre territoires terrestres, traits clairs en mer. */
 function Borders() {
+  const k = useContext(ReliefK);
   const lines = useMemo(() => {
     const out: { pts: [number, number, number][]; sea: boolean }[] = [];
     for (const p of PROVINCES) {
-      const h = heightOf(p.id) + 0.006;
+      const sea = p.type === 'sea';
       for (const poly of MAP.provinces[p.id].polys) {
-        for (const ring of poly) out.push({ pts: [...ring, ring[0]].map(([x, y]) => [x, h, -y] as [number, number, number]), sea: p.type === 'sea' });
+        for (const ring of poly) out.push({ pts: drapedRing(ring, sea ? 0.006 : 0.008, sea), sea });
       }
     }
     return out;
-  }, []);
+  }, [k]);
   return (
     <group>
       {lines.map((l, i) => (
@@ -310,7 +322,7 @@ function CenterFlag({ prov, owner }: { prov: string; owner?: Power }) {
   });
   const [x, z] = layoutOf(prov).flag;
   return (
-    <group position={[x, heightOf(prov), z]} scale={0.42}>
+    <group position={[x, surfaceAt(x, z), z]} scale={0.42}>
       <mesh position={[0, 0.06, 0]} castShadow>
         <cylinderGeometry args={[0.16, 0.2, 0.12, 6]} />
         <meshStandardMaterial color="#d9cfb4" flatShading />
@@ -352,7 +364,7 @@ function CenterMarker({ prov, owner }: { prov: string; owner?: Power }) {
   const color = owner ? POWER_INFO[owner].color : '#f6efdc';
   const geo = HOME_SC.has(prov) ? MARKER_GEO.square : MARKER_GEO.round;
   return (
-    <group ref={g} position={[x, heightOf(prov) + 0.01, z]}>
+    <group ref={g} position={[x, surfaceAt(x, z) + 0.01, z]}>
       <mesh geometry={geo.out} position={[0, 0.02, 0]} raycast={noRay}>
         <meshBasicMaterial color="#0d0a06" />
       </mesh>
@@ -398,11 +410,12 @@ function makeLabel(text: string, sea: boolean): THREE.SpriteMaterial {
 
 function Labels({ small }: { small?: boolean }) {
   const k = small ? 0.28 : 1;
+  const rk = useContext(ReliefK);
   const items = useMemo(() => PROVINCES.map((p) => {
     const mat = makeLabel(p.name, p.type === 'sea');
     const { x, z } = layoutOf(p.id).label;
-    return { id: p.id, mat, pos: [x, heightOf(p.id) + 0.08, z] as [number, number, number], aspect: mat.userData.aspect as number, sea: p.type === 'sea' };
-  }), []);
+    return { id: p.id, mat, pos: [x, surfaceAt(x, z) + 0.08, z] as [number, number, number], aspect: mat.userData.aspect as number, sea: p.type === 'sea' };
+  }), [rk]);
   return (
     <group>
       {items.map((l) => (
@@ -462,7 +475,19 @@ function abbrOf(id: string, name: string): string {
 /** Hauteur de caméra au-delà de laquelle on passe aux abréviations. */
 const ABBR_Y = 46;
 
+/** Hauteur d'un nom posé à plat : au-dessus du plus haut point du sol qu'il recouvre. */
+function labelY(spot: LabelSpot, w: number, h: number): number {
+  const c = Math.cos(spot.angle), s = Math.sin(spot.angle);
+  let top = 0;
+  for (let i = -2; i <= 2; i++) for (let j = -1; j <= 1; j++) {
+    const u = (i / 4) * w, v = (j / 2) * h;
+    top = Math.max(top, surfaceAt(spot.x + u * c + v * s, spot.z - u * s + v * c));
+  }
+  return top + 0.025;
+}
+
 function MapLabels() {
+  const rk = useContext(ReliefK);
   const [fontsReady, setReady] = useState(false);
   useEffect(() => {
     let alive = true;
@@ -485,9 +510,9 @@ function MapLabels() {
       const short = makeMapLabel({ ...spot, lines: [ab] }, sea);
       const fullW = (est - 0.5) * spot.size;
       const ka = Math.min(0.62, Math.max(0.3, fullW / textEm(ab, sea))) ;
-      return { id: p.id, tex, w: w * k, h: h * k, spot, y: heightOf(p.id) + 0.025, short: { tex: short.tex, w: short.w * ka, h: short.h * ka } };
+      return { id: p.id, tex, w: w * k, h: h * k, spot, y: labelY(spot, w * k * 1.8, h * k * 1.8), short: { tex: short.tex, w: short.w * ka, h: short.h * ka } };
     });
-  }, [fontsReady]);
+  }, [fontsReady, rk]);
   useEffect(() => () => items.forEach((i) => { i.tex.dispose(); i.short.tex.dispose(); }), [items]);
   // de loin, les noms grossissent un peu pour rester lisibles, puis passent aux abréviations
   const full = useRef<THREE.Group>(null);
@@ -536,7 +561,7 @@ export function unitPos(type: 'A' | 'F', loc: string): [number, number, number] 
   if (type === 'F' && loc.includes('/')) return fleetPos(loc);
   const prov = provOf(loc);
   const [x, z] = layoutOf(prov).unit;
-  return [x, heightOf(prov), z];
+  return [x, surfaceAt(x, z), z];
 }
 /** Point d'ancrage d'un territoire pour les flèches (emplacement du pion). */
 const anchor = (loc: string): [number, number, number] => (loc.includes('/') ? fleetPos(loc) : unitPos('A', loc));
@@ -810,6 +835,9 @@ function AnimatedUnits({ record, onDone, onProvinceClick, sequence, onScene }: {
   );
 }
 
+/** Point posé au-dessus du sol. */
+const up = (v: [number, number, number], l: number) => new THREE.Vector3(v[0], v[1] + l, v[2]);
+
 function OrderArrow({ spec }: { spec: ArrowSpec }) {
   const { order, power, result } = spec;
   const ut = spec.unitType ?? 'A';
@@ -817,9 +845,9 @@ function OrderArrow({ spec }: { spec: ArrowSpec }) {
   const failed = result && result !== 'ok';
   const lift = 0.45;
   if (order.type === 'M' || order.type === 'R') {
-    const a = new THREE.Vector3(...unitPos(ut, order.loc)).setY(LAND_H + lift);
-    const b = new THREE.Vector3(...unitPos(ut, order.to)).setY(LAND_H + lift);
-    const mid = a.clone().lerp(b, 0.5).setY(LAND_H + lift + a.distanceTo(b) * 0.25);
+    const a = up(unitPos(ut, order.loc), lift);
+    const b = up(unitPos(ut, order.to), lift);
+    const mid = a.clone().lerp(b, 0.5).setY(Math.max(a.y, b.y) + a.distanceTo(b) * 0.25);
     const end = b.clone().lerp(mid, 0.18);
     return (
       <group>
@@ -830,10 +858,10 @@ function OrderArrow({ spec }: { spec: ArrowSpec }) {
     );
   }
   if (order.type === 'S') {
-    const a = new THREE.Vector3(...unitPos(ut, order.loc)).setY(LAND_H + lift);
-    const from = new THREE.Vector3(...anchor(order.target)).setY(LAND_H + lift);
-    const b = order.to ? from.clone().lerp(new THREE.Vector3(...anchor(order.to)).setY(LAND_H + lift), 0.6) : from;
-    const mid = a.clone().lerp(b, 0.5).setY(LAND_H + lift + 0.5);
+    const a = up(unitPos(ut, order.loc), lift);
+    const from = up(anchor(order.target), lift);
+    const b = order.to ? from.clone().lerp(up(anchor(order.to), lift), 0.6) : from;
+    const mid = a.clone().lerp(b, 0.5).setY(Math.max(a.y, b.y) + 0.5);
     return (
       <group>
         <QuadraticBezierLine start={a} end={b} mid={mid} color={failed ? '#ff5a4e' : color} lineWidth={2} dashed dashSize={0.15} gapSize={0.1} />
@@ -846,8 +874,8 @@ function OrderArrow({ spec }: { spec: ArrowSpec }) {
   }
   if (order.type === 'C') {
     const a = new THREE.Vector3(...anchor(order.loc)).setY(SEA_H + 0.3);
-    const f = new THREE.Vector3(...anchor(order.from)).setY(LAND_H + 0.3);
-    const t = new THREE.Vector3(...anchor(order.to)).setY(LAND_H + 0.3);
+    const f = up(anchor(order.from), 0.3);
+    const t = up(anchor(order.to), 0.3);
     return (
       <group>
         <Line points={[f, a, t]} color={failed ? '#ff5a4e' : color} lineWidth={1.6} dashed dashSize={0.06} gapSize={0.1} />

@@ -1,5 +1,6 @@
 // Géométrie de la carte (coordonnées monde : x vers l'est, z vers le sud) et outils de position.
 import mapData from './data/map.json';
+import reliefData from './data/relief.json';
 import { FLEET_ADJ, PROV, PROVINCES, provOf, type Power } from './map';
 import type { GameState } from './types';
 
@@ -12,14 +13,49 @@ interface MapJson {
 }
 export const MAP = mapData as unknown as MapJson;
 
-export const LAND_H = 0.32;
+/** Hauteur de la terre au bord de l'eau (le relief s'ajoute par-dessus). */
+export const LAND_H = 0.05;
+/** Niveau de la mer. */
 export const SEA_H = 0.02;
-export const heightOf = (prov: string) => (PROV[prov]?.type === 'sea' ? SEA_H : LAND_H);
+
+// --- Relief réel (altitudes Terrarium, réduites en grille de 0,15) ---
+const RELIEF = reliefData as { x0: number; y0: number; step: number; nx: number; ny: number; data: string };
+const RELIEF_Q: Uint8Array = (() => {
+  const bin = atob(RELIEF.data);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+})();
+/** Échelle verticale du relief : discrète dans la vue Ordres, plus marquée en vue Diplomate. */
+export const RELIEF_ORDERS = 0.6;
+export const RELIEF_DIPLO = 2.0;
+let reliefK = RELIEF_ORDERS;
+export const setReliefScale = (k: number) => { reliefK = k; };
+export const reliefScale = () => reliefK;
+
+/** Relief normalisé (0 = niveau de la mer, ~0,7 = hautes Alpes), lissé et continu. */
+export function reliefAt(x: number, z: number): number {
+  const gx = Math.min(RELIEF.nx - 1.001, Math.max(0, (x - RELIEF.x0) / RELIEF.step));
+  const gy = Math.min(RELIEF.ny - 1.001, Math.max(0, (-z - RELIEF.y0) / RELIEF.step));
+  const ix = Math.floor(gx), iy = Math.floor(gy), fx = gx - ix, fy = gy - iy;
+  const q = (i: number, j: number) => RELIEF_Q[j * RELIEF.nx + i];
+  const v = (q(ix, iy) * (1 - fx) * (1 - fy) + q(ix + 1, iy) * fx * (1 - fy) + q(ix, iy + 1) * (1 - fx) * fy + q(ix + 1, iy + 1) * fx * fy) / 255;
+  return v * Math.sqrt(v); // v = racine de l'altitude : on garde ~altitude^0,75
+}
+/** Hauteur d'un point de terre. */
+export const terrainH = (x: number, z: number) => LAND_H + reliefK * reliefAt(x, z);
+
+/** Hauteur au centre d'un territoire (mer : niveau de la mer). */
+export const heightOf = (prov: string) => {
+  if (PROV[prov]?.type === 'sea') return SEA_H;
+  const c = MAP.provinces[prov]?.center ?? [0, 0];
+  return terrainH(c[0], -c[1]);
+};
 
 /** Position monde [x, y, z] d'un emplacement (centre du territoire ou côte précise). */
 export function posOf(loc: string): [number, number, number] {
   const c = MAP.coasts[loc] ?? MAP.provinces[provOf(loc)]?.center ?? [0, 0];
-  return [c[0], heightOf(provOf(loc)), -c[1]];
+  return [c[0], surfaceAt(c[0], -c[1]), -c[1]];
 }
 
 const KX = Math.cos((50 * Math.PI) / 180);
@@ -63,24 +99,24 @@ export function isNeutralLand(x: number, z: number): boolean {
 /** Hauteur du sol, robuste aux petits interstices entre territoires. */
 export function surfaceAt(x: number, z: number): number {
   const p = provinceAt(x, z);
-  if (p) return heightOf(p);
-  if (isNeutralLand(x, z)) return LAND_H * 0.8;
+  if (p) return PROV[p].type === 'sea' ? SEA_H : terrainH(x, z);
+  if (isNeutralLand(x, z)) return terrainH(x, z);
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2;
     const q = provinceAt(x + Math.cos(a) * 0.25, z + Math.sin(a) * 0.25);
-    if (q && PROV[q].type !== 'sea') return LAND_H;
+    if (q && PROV[q].type !== 'sea') return terrainH(x, z);
   }
   return SEA_H;
 }
 
-const fleetCache = new Map<string, [number, number, number]>();
+const fleetCache = new Map<string, [number, number]>();
 /** Position d'une flotte : toujours dans sa propre case. En mer, au centre ; sur une côte,
  *  au bord de l'eau du côté de la mer voisine (quitte à être un peu sur la terre). */
 export function fleetPos(loc: string): [number, number, number] {
   const prov = provOf(loc);
   if (PROV[prov]?.type === 'sea') return posOf(loc);
   const hit = fleetCache.get(loc);
-  if (hit) return hit;
+  if (hit) return [hit[0], surfaceAt(hit[0], hit[1]), hit[1]];
   let [sx, , sz] = posOf(loc);
   // côte multiple (ex. Espagne côte nord) : le point de départ peut être en mer, on le ramène dans la case
   if (provinceAt(sx, sz) !== prov) {
@@ -109,8 +145,8 @@ export function fleetPos(loc: string): [number, number, number] {
       }
     }
   }
-  fleetCache.set(loc, best);
-  return best;
+  fleetCache.set(loc, [best[0], best[2]]);
+  return [best[0], surfaceAt(best[0], best[2]), best[2]];
 }
 
 /** Capitale de chaque puissance (emplacement du palais des congrès). */
