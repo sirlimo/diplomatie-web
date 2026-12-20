@@ -194,6 +194,7 @@ $('mic').addEventListener('click', toggleMic);
 $('demo').addEventListener('click', () => { demo = !demo; if (demo && micOn) toggleMic(); refreshTalkButtons(); });
 $('bones').addEventListener('click', () => { const v = !muppet.skeleton.visible; muppet.skeleton.visible = muppet.joints.visible = v; $('bones').classList.toggle('on', v); });
 $('auto').addEventListener('click', releaseAll);
+$('slack').addEventListener('change', (e) => muppet.setSlack(Number((e.target as HTMLInputElement).value)));
 function refreshTalkButtons() { $('mic').classList.toggle('on', micOn); $('demo').classList.toggle('on', demo); }
 function refreshManual() {
   const parts = [manualHand[0] && 'bras droit', manualHand[1] && 'bras gauche', manualHead && 'tête'].filter(Boolean);
@@ -242,6 +243,7 @@ if (qs.has('t')) {
   // pose figée pour les captures : on laisse la pose converger puis on rend une image
   const T = Number(qs.get('t'));
   if (qs.has('cam')) { const [x, y, z] = qs.get('cam')!.split(',').map(Number); camera.position.set(x, y, z); }
+  if (qs.has('slack')) muppet.setSlack(Number(qs.get('slack')));
   if (qs.has('bones')) muppet.skeleton.visible = muppet.joints.visible = true;
   for (let i = 0; i < 90; i++) frame(T - 1.5 + i / 60, 1 / 60);
   (window as unknown as { __ready: boolean }).__ready = true;

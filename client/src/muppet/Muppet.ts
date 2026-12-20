@@ -3,6 +3,7 @@
 // Le haut de la tête s'ouvre comme une vraie marionnette : charnière à l'arrière de la bouche.
 import * as THREE from 'three';
 import { furrify, makeFur, scaleUv, type FurKind } from './fur';
+import { Cloth, pushOutCapsule } from './cloth';
 
 export interface HandPose {
   pos: THREE.Vector3;   // cible de la main, repère de la poitrine (x vers sa gauche = écran droite, y haut, z vers la caméra)
@@ -155,13 +156,22 @@ class Arm {
   shoulder = new THREE.Vector3(); elbow = new THREE.Vector3(); wrist = new THREE.Vector3();
   private curve = new THREE.CatmullRomCurve3([new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], false, 'centripetal');
   static SEG = 30; static RAD = 14;
+  // manche en tissu : anneaux épinglés à l'épaule (dans le corps) et au poignet, lâche entre les deux
+  cloth = new Cloth((Arm.SEG + 1) * Arm.RAD);
+  private target = new Float32Array((Arm.SEG + 1) * Arm.RAD * 3);
+  private linked = false;
   constructor(public side: number, fur: FurKind, handFur: FurKind) {
     this.geo = gridGeometry(Arm.SEG, Arm.RAD);
+    for (let i = 0; i <= Arm.SEG; i++) for (let j = 0; j < Arm.RAD; j++) {
+      const t = i / Arm.SEG;
+      this.cloth.pin[i * Arm.RAD + j] = t < 0.2 ? 1 : i === Arm.SEG ? 1 : i === Arm.SEG - 1 ? 0.35 : t < 0.27 ? 0.25 : 0.004;
+    }
     this.mesh = furrify(new THREE.Mesh(this.geo), fur);
     this.mesh.castShadow = true;
     this.hand = new Hand(side, handFur);
   }
-  update(S: THREE.Vector3, out: THREE.Vector3, target: THREE.Vector3, pole: THREE.Vector3, palm: THREE.Vector3, dir: THREE.Vector3) {
+  resetCloth() { this.cloth.reset(); this.linked = false; }
+  update(S: THREE.Vector3, out: THREE.Vector3, target: THREE.Vector3, pole: THREE.Vector3, palm: THREE.Vector3, dir: THREE.Vector3, dt: number, slack: number) {
     // IK à deux os
     const d0 = v1.subVectors(target, S); let d = d0.length();
     d = Math.min(L1 + L2 - 0.005, Math.max(Math.abs(L1 - L2) + 0.02, d));
@@ -189,17 +199,40 @@ class Arm {
       this.curve.getTangent(t, tan);
       nrm.addScaledVector(tan, -nrm.dot(tan)).normalize();
       const bin = new THREE.Vector3().crossVectors(tan, nrm);
-      const r = t < 0.25 ? 0.092 : t < 0.62 ? 0.092 - (t - 0.25) / 0.37 * 0.022 : 0.07 - (t - 0.62) / 0.38 * 0.018;
-      for (let j = 0; j <= Arm.RAD; j++) {
+      const r = (t < 0.25 ? 0.092 : t < 0.62 ? 0.092 - (t - 0.25) / 0.37 * 0.012 : 0.08 - (t - 0.62) / 0.38 * 0.026) * (t > 0.2 && t < 0.97 ? 1 + 0.25 * slack : 1);
+      for (let j = 0; j < Arm.RAD; j++) {
         const ang = (j / Arm.RAD) * Math.PI * 2;
-        const k = i * (Arm.RAD + 1) + j;
-        pos.setXYZ(k, p.x + (nrm.x * Math.cos(ang) + bin.x * Math.sin(ang)) * r,
-          p.y + (nrm.y * Math.cos(ang) + bin.y * Math.sin(ang)) * r,
-          p.z + (nrm.z * Math.cos(ang) + bin.z * Math.sin(ang)) * r);
-        uv.setXY(k, ang * r, len);
+        const k = (i * Arm.RAD + j) * 3;
+        this.target[k] = p.x + (nrm.x * Math.cos(ang) + bin.x * Math.sin(ang)) * r;
+        this.target[k + 1] = p.y + (nrm.y * Math.cos(ang) + bin.y * Math.sin(ang)) * r;
+        this.target[k + 2] = p.z + (nrm.z * Math.cos(ang) + bin.z * Math.sin(ang)) * r;
+        if (!this.linked) { uv.setXY(i * (Arm.RAD + 1) + j, ang * r, len); if (j === 0) uv.setXY(i * (Arm.RAD + 1) + Arm.RAD, Math.PI * 2 * r, len); }
       }
     }
-    pos.needsUpdate = true; uv.needsUpdate = true;
+    const C = this.cloth, RAD = Arm.RAD;
+    if (!this.linked) {
+      // longueurs de repos plus longues que la peau : le tissu a du mou et fait des plis
+      this.linked = true; uv.needsUpdate = true;
+      const id = (i: number, j: number) => i * RAD + ((j + RAD) % RAD);
+      for (let i = 0; i <= Arm.SEG; i++) for (let j = 0; j < RAD; j++) {
+        const a = id(i, j);
+        C.link(a, id(i, j + 1), C.dist(this.target, a, id(i, j + 1)));
+        if (i < Arm.SEG) { const b = id(i + 1, j); C.link(a, b, C.dist(this.target, a, b) * (1 + 0.12 * slack)); C.link(a, id(i + 1, j + 1), C.dist(this.target, a, id(i + 1, j + 1)) * (1 + 0.1 * slack), 0.5); }
+        if (i < Arm.SEG - 1) { const b = id(i + 2, j); C.link(a, b, C.dist(this.target, a, b) * (1 + 0.12 * slack), 0.2); }
+        C.link(a, id(i, j + 2), C.dist(this.target, a, id(i, j + 2)), 0.3);
+      }
+    }
+    const A = pts[0], E = this.elbow, W = this.wrist;
+    C.step(dt, this.target, (P, i) => {
+      pushOutCapsule(P, i, A.x, A.y, A.z, S.x, S.y, S.z, 0.075);
+      pushOutCapsule(P, i, S.x, S.y, S.z, E.x, E.y, E.z, 0.062);
+      pushOutCapsule(P, i, E.x, E.y, E.z, W.x, W.y, W.z, 0.052);
+    });
+    for (let i = 0; i <= Arm.SEG; i++) for (let j = 0; j <= RAD; j++) {
+      const k = ((i * RAD) + (j % RAD)) * 3;
+      pos.setXYZ(i * (RAD + 1) + j, C.pos[k], C.pos[k + 1], C.pos[k + 2]);
+    }
+    pos.needsUpdate = true;
     this.geo.computeVertexNormals();
     this.geo.computeBoundingSphere();
     // main : doigts le long de `dir` mêlé à l'avant-bras, paume vers `palm`
@@ -268,6 +301,13 @@ export class Muppet {
   brows: THREE.Group[] = [];
   nose: THREE.Mesh;
   private frames: { p: THREE.Vector3; q: THREE.Quaternion }[] = [];
+  // torse en tissu : épinglé à la taille (caché par le pupitre) et au col (ligne de bouche, rigide)
+  private torso = new Cloth((NV + 1) * NU);
+  private torsoTarget = new Float32Array((NV + 1) * NU * 3);
+  private torsoLinked = false;
+  private rowInv: THREE.Matrix3[] = [];
+  /** Ampleur du tissu : 0 = moulant, 1 = peignoir, 2 = très ample. */
+  slack = 1;
   private lastHead = new THREE.Vector3(); private lastHeadVel = new THREE.Vector3(); private headAcc = new THREE.Vector3();
   skeleton: THREE.LineSegments;
   joints: THREE.Points;
@@ -278,7 +318,9 @@ export class Muppet {
     this.fur = makeFur({ shells: 34, length: 0.055, density: 210, color, curl: 0.9 });
     this.shortFur = makeFur({ shells: 14, length: 0.018, density: 420, color, curl: 0.5 });
     this.browFur = makeFur({ shells: 16, length: 0.025, density: 380, color: '#222', curl: 0.4 });
-    for (let i = 0; i <= NV; i++) this.frames.push({ p: new THREE.Vector3(), q: new THREE.Quaternion() });
+    for (let i = 0; i <= NV; i++) { this.frames.push({ p: new THREE.Vector3(), q: new THREE.Quaternion() }); this.rowInv.push(new THREE.Matrix3()); }
+    for (let i = 0; i <= NV; i++) for (let j = 0; j < NU; j++)
+      this.torso.pin[i * NU + j] = i <= 1 || i === NV ? 1 : i === 2 ? 0.3 : i === NV - 1 ? 0.4 : i === NV - 2 ? 0.12 : 0.008;
 
     const body = furrify(new THREE.Mesh(this.bodyGeo), this.fur); body.castShadow = true;
     this.root.add(body);
@@ -369,19 +411,58 @@ export class Muppet {
     const breath = 1 + 0.012 * Math.sin(t * 1.9);
     const pos = this.bodyGeo.getAttribute('position') as THREE.BufferAttribute;
     const uv = this.bodyGeo.getAttribute('uv') as THREE.BufferAttribute;
+    const T = this.torsoTarget, C = this.torso;
     for (let i = 0; i <= NV; i++) {
       const v = i / NV;
       const rx = keys(v, RX) * (v < 0.8 ? breath : 1), rz0 = keys(v, RZ) * (v < 0.8 ? breath : 1);
       const w = smooth(0.82, 1, v);
-      for (let j = 0; j <= NU; j++) {
+      for (let j = 0; j < NU; j++) {
         const th = -Math.PI + (j / NU) * Math.PI * 2;
         const front = Math.max(0, Math.cos(th));
         const rz = rz0 + front * 0.035 * Math.sin(Math.PI * v);
         v2.set(rx * Math.sin(th), w * w * mouthDy(th, P.smile, P.asym), rz * Math.cos(th)).applyQuaternion(f[i].q).add(f[i].p);
-        const k = i * (NU + 1) + j;
-        pos.setXYZ(k, v2.x, v2.y, v2.z);
-        uv.setXY(k, (j / NU) * 2.7, v * LH);
+        const k = (i * NU + j) * 3;
+        T[k] = v2.x; T[k + 1] = v2.y; T[k + 2] = v2.z;
+        if (!this.torsoLinked) uv.setXY(i * (NU + 1) + j, (j / NU) * 2.7, v * LH);
       }
+      if (!this.torsoLinked) uv.setXY(i * (NU + 1) + NU, 2.7, v * LH);
+      this.rowInv[i].setFromMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(f[i].q)).transpose();
+    }
+    if (!this.torsoLinked) {
+      // le tissu est plus large que la peau (mou en tour de taille), un peu plus long aussi
+      this.torsoLinked = true; uv.needsUpdate = true;
+      const sl = this.slack, id = (i: number, j: number) => i * NU + ((j + NU) % NU);
+      for (let i = 0; i <= NV; i++) for (let j = 0; j < NU; j++) {
+        const a = id(i, j);
+        C.link(a, id(i, j + 1), C.dist(T, a, id(i, j + 1)) * (1 + 0.16 * sl));
+        C.link(a, id(i, j + 2), C.dist(T, a, id(i, j + 2)) * (1 + 0.16 * sl), 0.15);
+        if (i < NV) {
+          C.link(a, id(i + 1, j), C.dist(T, a, id(i + 1, j)) * (1 + 0.05 * sl));
+          C.link(a, id(i + 1, j + 1), C.dist(T, a, id(i + 1, j + 1)) * (1 + 0.1 * sl), 0.4);
+          C.link(a, id(i + 1, j - 1), C.dist(T, a, id(i + 1, j - 1)) * (1 + 0.1 * sl), 0.4);
+        }
+        if (i < NV - 1) C.link(a, id(i + 2, j), C.dist(T, a, id(i + 2, j)) * (1 + 0.05 * sl), 0.25);
+      }
+    }
+    // volume intérieur : le tissu glisse sur un corps un peu plus mince que la peau, et sur les bras
+    const arms = this.arms;
+    C.step(dt, T, (Pp, idx) => {
+      const i = Math.floor(idx / NU), k = idx * 3, fr = f[i];
+      v2.set(Pp[k] - fr.p.x, Pp[k + 1] - fr.p.y, Pp[k + 2] - fr.p.z).applyMatrix3(this.rowInv[i]);
+      const v = i / NV, rx = keys(v, RX) * 0.9, rz = keys(v, RZ) * 0.9;
+      const e = (v2.x / rx) ** 2 + (v2.z / rz) ** 2;
+      if (e < 1 && e > 1e-6) {
+        v2.x /= Math.sqrt(e); v2.z /= Math.sqrt(e);
+        v2.applyQuaternion(fr.q).add(fr.p);
+        Pp[k] = v2.x; Pp[k + 1] = v2.y; Pp[k + 2] = v2.z;
+      }
+      for (const a of arms) {
+        pushOutCapsule(Pp, idx, a.shoulder.x, a.shoulder.y, a.shoulder.z, a.elbow.x, a.elbow.y, a.elbow.z, 0.085);
+      }
+    });
+    for (let i = 0; i <= NV; i++) for (let j = 0; j <= NU; j++) {
+      const k = (i * NU + (j % NU)) * 3;
+      pos.setXYZ(i * (NU + 1) + j, C.pos[k], C.pos[k + 1], C.pos[k + 2]);
     }
     pos.needsUpdate = true; uv.needsUpdate = true;
     this.bodyGeo.computeVertexNormals();
@@ -449,17 +530,30 @@ export class Muppet {
       const out = new THREE.Vector3(s, 0, 0).applyQuaternion(sf.q);
       const T = hpz.pos.clone().applyQuaternion(sf.q).add(sf.p);
       const pole = new THREE.Vector3(s * 0.9, -0.55, -0.6).applyQuaternion(sf.q);
-      a.update(S, out, T, pole, hpz.palm.clone().applyQuaternion(sf.q), hpz.dir.clone().applyQuaternion(sf.q));
+      a.update(S, out, T, pole, hpz.palm.clone().applyQuaternion(sf.q), hpz.dir.clone().applyQuaternion(sf.q), dt, this.slack);
       a.hand.pose(hpz.curl, hpz.spread, t);
     }
 
-    const ff = f[Math.round(0.5 * NV)];
-    this.flag.position.set(-0.02, 0, keys(0.5, RZ) + 0.035 + 0.045).applyQuaternion(ff.q).add(ff.p);
-    this.flag.quaternion.copy(ff.q).multiply(q1.setFromEuler(e1.set(-0.12, 0, 0.06)));
+    // l'écusson suit le tissu (particule de devant, à mi-hauteur)
+    const C2 = this.torso.pos, iF = Math.round(0.5 * NV), jF = NU / 2;
+    const at = (i: number, j: number, o: THREE.Vector3) => o.set(C2[(i * NU + j) * 3], C2[(i * NU + j) * 3 + 1], C2[(i * NU + j) * 3 + 2]);
+    const ctr = at(iF, jF, new THREE.Vector3());
+    const right = at(iF, jF + 2, new THREE.Vector3()).sub(at(iF, jF - 2, v3)).normalize();
+    const upv = at(iF + 2, jF, new THREE.Vector3()).sub(at(iF - 2, jF, v3));
+    const nz = new THREE.Vector3().crossVectors(right, upv).normalize();
+    const ny = new THREE.Vector3().crossVectors(nz, right);
+    this.flag.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, ny, nz));
+    this.flag.position.copy(ctr).addScaledVector(nz, 0.062);
 
     if (this.skeleton.visible) this.drawSkeleton();
   }
 
+  /** Change l'ampleur du tissu : le drap est reconstruit à la prochaine image. */
+  setSlack(v: number) {
+    this.slack = v;
+    this.torso.reset(); this.torsoLinked = false;
+    for (const a of this.arms) a.resetCloth();
+  }
   setFlag(tex: THREE.Texture) {
     const m = this.flag.material as THREE.MeshStandardMaterial;
     m.map?.dispose(); m.map = tex; m.needsUpdate = true;
