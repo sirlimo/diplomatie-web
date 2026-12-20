@@ -23,7 +23,7 @@ export function resetPose(P: Pose) {
     pitch: 0, roll: 0, yaw: 0, headTilt: 0, headTurn: 0, headRoll: 0, bob: 0, open: 0.07, smile: 0.15, asym: 0,
     lid: 0.08, lidTilt: 0, lidAsym: 0, brow: 0, browTilt: 0, browAsym: 0, lookX: 0, lookY: 0, pupil: 1,
   });
-  for (let i = 0; i < 2; i++) { const s = i === 0 ? -1 : 1; hand(P.hands[i], s * 0.38, -0.45, 0.42, [0, -1, 0.1], [s * 0.15, 0, 1], 0.35); }
+  for (let i = 0; i < 2; i++) { const s = i === 0 ? -1 : 1; hand(P.hands[i], s * 0.4, -0.45, 0.52, [0, -1, 0.1], [s * 0.15, 0, 1], 0.35); }
 }
 
 export function emotionPose(e: Emotion, P: Pose, t: number, talk: number) {
