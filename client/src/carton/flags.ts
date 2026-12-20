@@ -1,5 +1,9 @@
 // Couleurs et drapeaux (1901) des sept puissances, dessinés sur un canevas (badge du personnage).
 import * as THREE from 'three';
+import { POWER_INFO } from '@diplo/shared';
+
+/** couleur du pays sur la carte du jeu */
+export const mapColor = (p: PowerId) => POWER_INFO[p].color;
 
 export type PowerId = 'AUS' | 'ENG' | 'FRA' | 'GER' | 'ITA' | 'RUS' | 'TUR';
 export const POWERS: Record<PowerId, { name: string; fur: string; nose: string; brow: string }> = {
