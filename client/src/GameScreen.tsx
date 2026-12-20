@@ -246,17 +246,17 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
         {canConvoy && <button onClick={() => setEditor({ sel: selUnit.loc, mode: 'convoy' })}>⛵ Convoyer <kbd>C</kbd></button>}
         <button className="ghost" onClick={() => setEditor(emptyEditor)}>Annuler <kbd>Échap</kbd></button>
       </div>
-    ) : (
-      <div className="unit-menu compact" onPointerDown={(e) => e.stopPropagation()}>
-        <div className="unit-menu-head">{editor.mode === 'move' ? '➜ Avancer' : editor.mode === 'support' ? '🤝 Soutenir' : '⛵ Convoyer'}</div>
-        <p>{stepHint}</p>
-        <div className="row">
-          <button className="ghost" onClick={() => setEditor({ sel: selUnit.loc, mode: 'choose' })}>← Retour</button>
-          <button className="ghost" onClick={() => setEditor(emptyEditor)}>Annuler</button>
-        </div>
-      </div>
-    ),
+    ) : null,
   } : undefined;
+  // une fois l'action choisie, le menu quitte l'unité pour laisser voir la carte : simple bandeau en bas
+  const stepBanner = unitMenu && selUnit && editor.mode !== 'choose' ? (
+    <div className="step-banner" onPointerDown={(e) => e.stopPropagation()}>
+      <strong>{editor.mode === 'move' ? '➜ Avancer' : editor.mode === 'support' ? '🤝 Soutenir' : '⛵ Convoyer'} · {locName(selUnit.loc)}</strong>
+      <span>{stepHint}</span>
+      <button className="ghost" onClick={() => setEditor({ sel: selUnit.loc, mode: 'choose' })}>← Retour</button>
+      <button className="ghost" onClick={() => setEditor(emptyEditor)}>Annuler</button>
+    </div>
+  ) : null;
 
   const onPalaceClick = (p: Power) => {
     if (effMode !== 'diplomat' || !my) return;
@@ -374,6 +374,7 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
         {my ? <div className="chip power" style={{ ['--c' as string]: POWER_INFO[my].color }}><span className="dot" />{POWER_INFO[my].name}</div> : <div className="chip">👁 Spectateur</div>}
       </header>
 
+      {stepBanner}
       {anim && <div className="resolving">{cinema !== null ? '🎬 ' : '⚔️ '}{phaseLabel(anim.record.state)}{animScene && cinema === null ? ` · ${animScene.i + 1}/${animScene.n}` : ''}</div>}
       {anim && cinema === null && (
         <div className="seq-caption">

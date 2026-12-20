@@ -10,7 +10,7 @@ import {
 import { ClosedZones, DiplomatAvatar, LocalDiplomatController, PalaceBuilding, Pigeons } from './Diplomats';
 import { PalaceRoom } from './PalaceRoom';
 import { local } from '../localDiplomat';
-import { PALACE_SIZE, RELIEF_DIPLO, RELIEF_ORDERS, fleetPos, layoutOf, setReliefScale, surfaceAt, terrainH, textEm, type LabelSpot } from '@diplo/shared';
+import { PALACE_SIZE, RELIEF_DIPLO, RELIEF_ORDERS, fleetPos, geoXZ, layoutOf, setReliefScale, surfaceAt, terrainH, textEm, type LabelSpot } from '@diplo/shared';
 import { ReliefK, drapedRing, reliefGeometry } from './terrain';
 import { MAP, SEA_H, posOf, type Ring } from '../mapGeo';
 import { Decor } from './Decor';
@@ -168,6 +168,7 @@ function Scene({ state, arrows, highlights, selected, focus, unitMenu, pending, 
         />
       ))}
       <Borders />
+      <Canals />
       <SupplyCenters state={shownState} markers={mode !== 'diplomat'} />
       <Decor season={shownState.season} sparse={mode !== 'diplomat'} />
       {mode === 'diplomat' ? <Labels small /> : <MapLabels />}
@@ -181,7 +182,7 @@ function Scene({ state, arrows, highlights, selected, focus, unitMenu, pending, 
         ? (seq && seq.key === anim.key && !cinematic ? seq.scenes[seq.i]?.orders ?? [] : cinematic ? anim.record.orders : [])
           .map((o) => ({ order: o.order, power: o.power, result: o.result, unitType: o.unitType }))
         : arrows).map((a, i) => <OrderArrow key={i} spec={a} />)}
-      {unitMenu && mode !== 'diplomat' && !anim && (() => {
+      {unitMenu && unitMenu.node && mode !== 'diplomat' && !anim && (() => {
         const [x, y, z] = unitPos(unitMenu.type, unitMenu.loc);
         return (
           <Html position={[x, y + 0.9, z]} center zIndexRange={[20, 10]} style={{ pointerEvents: 'none' }}>
@@ -272,6 +273,44 @@ function ProvinceTile({ id, state, highlighted, dimmed, hovered, selected, onCli
         emissive={selected ? '#ffe9a6' : highlighted ? (hovered ? '#fff3b0' : '#ffe9a6') : ownGlow ?? '#000000'}
         emissiveIntensity={highlighted && hovered ? 0.4 : glow || (ownGlow ? 0.28 : 0)}
       />
+    </mesh>
+  );
+}
+
+// Canaux navigables : Kiel (baie d'Héligoland ↔ Baltique) et Bosphore–Dardanelles (mer Noire ↔ mer Égée)
+const CANALS: [number, number][][] = [
+  [[8.7, 53.85], [9.15, 53.92], [9.5, 54.1], [9.8, 54.3], [10.15, 54.38], [10.4, 54.5]],
+  [[29.2, 41.3], [29.05, 41.1], [28.98, 41.0], [28.5, 40.8], [27.5, 40.6], [26.7, 40.4], [26.3, 40.1], [26.0, 39.95]],
+];
+
+function Canals() {
+  const k = useContext(ReliefK);
+  const geo = useMemo(() => {
+    const pos: number[] = [], idx: number[] = [];
+    const W = 0.065;
+    for (const line of CANALS) {
+      const curve = new THREE.CatmullRomCurve3(line.map(([lo, la]) => { const [x, z] = geoXZ(lo, la); return new THREE.Vector3(x, 0, z); }));
+      const pts = curve.getSpacedPoints(Math.ceil(curve.getLength() / 0.05));
+      const base = pos.length / 3;
+      pts.forEach((p, i) => {
+        const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
+        const dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1;
+        const nx = (-dz / l) * W, nz = (dx / l) * W;
+        const y = Math.max(surfaceAt(p.x + nx, p.z + nz), surfaceAt(p.x - nx, p.z - nz), surfaceAt(p.x, p.z)) + 0.007;
+        pos.push(p.x + nx, y, p.z + nz, p.x - nx, y, p.z - nz);
+        if (i) { const q = base + i * 2; idx.push(q - 2, q - 1, q, q - 1, q + 1, q); }
+      });
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
+  }, [k]);
+  useEffect(() => () => geo.dispose(), [geo]);
+  return (
+    <mesh geometry={geo} raycast={noRay} renderOrder={2}>
+      <meshStandardMaterial color="#2a6894" emissive="#1d6fa0" emissiveIntensity={0.25} roughness={0.35} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-2} />
     </mesh>
   );
 }
