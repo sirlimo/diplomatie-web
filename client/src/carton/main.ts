@@ -197,28 +197,33 @@ let talkAvg = 0, blinkAt = 2, blinkUntil = 0, lastStep = -1, lookAt = 0, look = 
 const face: Face = { emo: 'neutre', mouth: 0, blink: false, look: 0 };
 /** Pose du carton selon l'émotion et la parole (calculée seulement à chaque image de l'animation). */
 function boardPose(t: number, talk: number) {
-  const k = { x: 0, y: 0, rx: 0, ry: 0.12 * Math.sin(t * 0.6), rz: 0 };
-  k.y += talk * 0.025 * Math.abs(Math.sin(t * 9)); k.rz += talk * 0.025 * Math.sin(t * 3.1);
+  // au repos le carton ne bouge pas (seul le trait vibre) ; il ne s'anime que quand on parle.
+  // `talk` retombe lentement : il continue un peu après la fin d'une phrase.
+  const m = talk;
+  const k = { x: 0, y: 0, rx: 0, ry: m * 0.14 * Math.sin(t * 1.3), rz: 0 };
+  k.y += m * 0.03 * Math.abs(Math.sin(t * 9)); k.rz += m * 0.035 * Math.sin(t * 3.1); k.rx += m * 0.03 * Math.sin(t * 4.7);
+  // l'émotion donne une attitude fixe, et sa façon de bouger quand on parle
   switch (emotion) {
-    case 'joie': k.y += 0.03 * Math.abs(Math.sin(t * 5)); k.rz += 0.05 * Math.sin(t * 2.5); break;
-    case 'colere': k.rx -= 0.07; k.x += 0.012 * Math.sin(t * 31); k.rz += 0.012 * Math.sin(t * 27); break;
-    case 'tristesse': k.rx -= 0.05; k.y -= 0.06; k.rz += 0.07; k.ry *= 0.3; break;
-    case 'surprise': k.y += 0.06; k.rx += 0.08; break;
-    case 'mefiance': k.ry = 0.5 + 0.04 * Math.sin(t * 0.8); k.rz -= 0.04; break;
-    case 'rire': k.y += 0.04 * Math.abs(Math.sin(t * 8)); k.rz += 0.08 * Math.sin(t * 8); k.rx += 0.04; break;
+    case 'joie': k.y += m * 0.035 * Math.abs(Math.sin(t * 5)); k.rz += m * 0.06 * Math.sin(t * 2.5); break;
+    case 'colere': k.rx -= 0.07; k.x += m * 0.014 * Math.sin(t * 31); k.rz += m * 0.014 * Math.sin(t * 27); break;
+    case 'tristesse': k.rx -= 0.05; k.y -= 0.05; k.rz += 0.06; k.ry *= 0.3; break;
+    case 'surprise': k.y += 0.04; k.rx += 0.07; break;
+    case 'mefiance': k.ry += 0.45; k.rz -= 0.04; break;
+    case 'rire': k.rx += 0.04; k.y += m * 0.045 * Math.abs(Math.sin(t * 8)); k.rz += m * 0.09 * Math.sin(t * 8); break;
   }
   return k;
 }
 function frame(t: number, dt: number) {
   const lv = qs.has('talk') ? Number(qs.get('talk')) : speechLevel(t);
-  talkAvg += (lv - talkAvg) * (1 - Math.exp(-4 * dt));
+  talkAvg += (lv - talkAvg) * (1 - Math.exp(-(lv > talkAvg ? 6 : 0.7) * dt));
   meter.style.width = `${Math.round(lv * 100)}%`;
   const step = Math.floor(t / STEP);
   if (step !== lastStep) {
     lastStep = step;
     // une nouvelle image : nouvelle pose, nouvelle bouche, nouveau tremblé du trait
     const k = boardPose(step * STEP, Math.min(1, talkAvg * 2));
-    const j = (n: number, a: number) => (hash(step * 13 + n) - 0.5) * a;  // petit décalage « fait main »
+    const jm = Math.min(1, talkAvg * 3);   // le petit décalage « fait main » seulement quand il bouge
+    const j = (n: number, a: number) => (hash(step * 13 + n) - 0.5) * a * jm;
     cut.root.position.set(k.x + j(1, 0.006), Y0 + k.y + j(2, 0.006), 0.3);
     cut.root.rotation.set(k.rx + j(3, 0.012), k.ry + j(4, 0.02), k.rz + j(5, 0.012));
     face.emo = emotion;
