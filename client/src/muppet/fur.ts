@@ -21,14 +21,15 @@ export function makeFur(opts: { shells: number; length: number; density: number;
       sh.uniforms.uDensity = uniforms.uDensity;
       sh.uniforms.uCurl = uniforms.uCurl;
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform float uShell; uniform float uFurLen; varying vec2 vFurUv;')
+        .replace('#include <common>', '#include <common>\nuniform float uShell; uniform float uFurLen; varying vec2 vFurUv; attribute float furCut; varying float vKeep;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>
           vFurUv = uv;
-          transformed += normalize(objectNormal) * uShell * uFurLen;
+          vKeep = 1.0 - furCut;   // furCut absent = 0 : fourrure entière ; 1 = rasée
+          transformed += normalize(objectNormal) * uShell * uFurLen * vKeep;
           transformed.y -= uShell * uShell * uFurLen * 0.35;`);
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
-          uniform float uShell; uniform float uDensity; uniform float uCurl; varying vec2 vFurUv;
+          uniform float uShell; uniform float uDensity; uniform float uCurl; varying vec2 vFurUv; varying float vKeep;
           float fh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }`)
         .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
           vec2 g = vFurUv * uDensity;
@@ -38,7 +39,7 @@ export function makeFur(opts: { shells: number; length: number; density: number;
           vec2 f = fract(g) - 0.5 - vec2(cos(ang), sin(ang)) * uShell * uCurl * 0.5;
           float len = mix(0.55, 1.0, h);
           if (uShell > 0.0) {
-            if (uShell > len) discard;
+            if (uShell > len * vKeep) discard;
             if (length(f) > 0.62 * (1.0 - uShell / len) + 0.04) discard;
           }`)
         .replace('#include <color_fragment>', `#include <color_fragment>

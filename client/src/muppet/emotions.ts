@@ -78,4 +78,6 @@ export function emotionPose(e: Emotion, P: Pose, t: number, talk: number) {
       if (e === 'neutre' && Math.sin(t * 0.37) > 0.2) hand(R, -0.42 - 0.05 * Math.sin(t * 2.9) * g, -0.4 + 0.25 * g, 0.42, [0.4, 1, 0.3], [0.3, 0.3, 1], 0.2, 0.6);
     }
   }
+  // gabarit agrandi (corps plus haut, bras plus longs) : on étire les cibles des mains
+  for (const h of P.hands) { h.pos.x *= 1.18; h.pos.y = h.pos.y * 1.25 - 0.05; h.pos.z *= 1.1; }
 }

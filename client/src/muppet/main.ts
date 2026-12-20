@@ -16,9 +16,9 @@ document.getElementById('stage')!.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
-camera.position.set(0, 1.12, 3.9);
+camera.position.set(0, 1.25, 4.4);
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0, 0.72, 0);
+controls.target.set(0, 0.82, 0);
 controls.enableDamping = true;
 controls.minDistance = 1.6; controls.maxDistance = 7;
 controls.maxPolarAngle = Math.PI * 0.62;
@@ -88,17 +88,35 @@ function setPower(p: PowerId) {
 let micLevel = 0, demo = false, micOn = false;
 let analyser: AnalyserNode | null = null; let micStream: MediaStream | null = null;
 const buf = new Float32Array(1024);
+let audioCtx: AudioContext | null = null;
+async function openMic() {
+  micStream?.getTracks().forEach((t) => t.stop());
+  const id = ($('micSelect') as HTMLSelectElement).value;
+  micStream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: id ? { exact: id } : undefined, echoCancellation: true, noiseSuppression: true } });
+  audioCtx ??= new AudioContext();
+  await audioCtx.resume();
+  analyser = audioCtx.createAnalyser(); analyser.fftSize = 1024;
+  audioCtx.createMediaStreamSource(micStream).connect(analyser);
+}
 async function toggleMic() {
   if (micOn) { micStream?.getTracks().forEach((t) => t.stop()); micStream = null; analyser = null; micOn = false; refreshTalkButtons(); return; }
   try {
-    micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-    const ctx = new AudioContext();
-    analyser = ctx.createAnalyser(); analyser.fftSize = 1024;
-    ctx.createMediaStreamSource(micStream).connect(analyser);
+    await openMic();
     micOn = true; demo = false;
+    await listMics();   // les noms des micros ne sont donnés qu'après l'autorisation
   } catch (e) { alertBox(`Micro indisponible : ${(e as Error).message}`); }
   refreshTalkButtons();
 }
+/** Remplit la liste des micros ; le choix est retenu d'une visite à l'autre. */
+async function listMics() {
+  const sel = $('micSelect') as HTMLSelectElement;
+  const saved = localStorage.getItem('muppet.mic') ?? '';
+  const devs = (await navigator.mediaDevices?.enumerateDevices?.() ?? []).filter((d) => d.kind === 'audioinput');
+  sel.innerHTML = `<option value="">Micro par défaut</option>` + devs.filter((d) => d.deviceId && d.deviceId !== 'default')
+    .map((d, i) => `<option value="${d.deviceId}">${(d.label || `Micro ${i + 1}`).replace(/</g, '&lt;')}</option>`).join('');
+  sel.value = [...sel.options].some((o) => o.value === saved) ? saved : '';
+}
+let micGain = Number(localStorage.getItem('muppet.gain') ?? '1');
 // démo : enveloppe de syllabes (phrases de 4 à 12 syllabes séparées de pauses)
 let syl = { start: 0, dur: 0.15, amp: 0, left: 0, pauseUntil: 0 };
 function demoLevel(t: number) {
@@ -115,7 +133,7 @@ function speechLevel(t: number) {
     analyser.getFloatTimeDomainData(buf);
     let s = 0; for (const x of buf) s += x * x;
     const rms = Math.sqrt(s / buf.length);
-    const lv = Math.min(1, Math.max(0, (rms - 0.012) * 9));
+    const lv = Math.min(1, Math.max(0, (rms * micGain - 0.012) * 9));
     micLevel = lv > micLevel ? lv : micLevel * 0.82;  // attaque immédiate, relâche douce
     return micLevel;
   }
@@ -191,6 +209,14 @@ function setEmotion(e: Emotion) {
 }
 $('emotions').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest('button'); if (b?.dataset.emo) setEmotion(b.dataset.emo as Emotion); });
 $('mic').addEventListener('click', toggleMic);
+$('micSelect').addEventListener('change', async () => {
+  localStorage.setItem('muppet.mic', ($('micSelect') as HTMLSelectElement).value);
+  if (micOn) { try { await openMic(); } catch (e) { alertBox(`Micro indisponible : ${(e as Error).message}`); } }
+});
+($('gain') as HTMLInputElement).value = String(micGain);
+$('gain').addEventListener('input', (e) => { micGain = Number((e.target as HTMLInputElement).value); localStorage.setItem('muppet.gain', String(micGain)); });
+navigator.mediaDevices?.addEventListener?.('devicechange', () => { void listMics(); });
+void listMics();
 $('demo').addEventListener('click', () => { demo = !demo; if (demo && micOn) toggleMic(); refreshTalkButtons(); });
 $('bones').addEventListener('click', () => { const v = !muppet.skeleton.visible; muppet.skeleton.visible = muppet.joints.visible = v; $('bones').classList.toggle('on', v); });
 $('auto').addEventListener('click', releaseAll);

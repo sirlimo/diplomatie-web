@@ -54,11 +54,11 @@ export function blendPose(cur: Pose, tgt: Pose, dt: number, speed = 9, mouthSpee
 }
 
 // ---------- dimensions ----------
-const LH = 0.8;          // hauteur du corps (taille → ligne de la bouche)
+const LH = 0.98;         // hauteur du corps (taille → ligne de la bouche)
 const UH = 0.42;          // hauteur du haut de la tête
 const NV = 36, NU = 64, NH = 22;
 const ROW_SHOULDER = Math.round(0.7 * NV);
-const L1 = 0.36, L2 = 0.34; // bras, avant-bras
+const L1 = 0.47, L2 = 0.44; // bras, avant-bras
 
 function smooth(a: number, b: number, x: number) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
 function keys(v: number, k: [number, number][]) {
@@ -297,7 +297,7 @@ class Eye {
     this.group.add(this.lidPivot);
     // sourcil : simple trait noir légèrement arqué
     const arc = new THREE.QuadraticBezierCurve3(new THREE.Vector3(-R * 0.85, -0.012, 0), new THREE.Vector3(0, 0.03, 0), new THREE.Vector3(R * 0.85, -0.012, 0));
-    const bm = new THREE.Mesh(new THREE.TubeGeometry(arc, 20, 0.009, 8), new THREE.MeshStandardMaterial({ color: '#0d0d0f', roughness: 0.6 }));
+    const bm = new THREE.Mesh(new THREE.TubeGeometry(arc, 20, 0.017, 10), new THREE.MeshStandardMaterial({ color: '#0d0d0f', roughness: 0.6 }));
     bm.position.z = 0.02; void browFur;
     this.brow.add(bm);
     this.group.add(this.brow);
@@ -339,6 +339,75 @@ class Eye {
   }
 }
 
+/** Pan de tissu « poncho » entre le flanc du corps et le dessous de la manche :
+ *  ses deux bords sont cousus aux particules du torse et de la manche, le milieu pend librement. */
+class Web {
+  static W = 10; static M = 18;
+  cloth = new Cloth((Web.W + 1) * (Web.M + 1));
+  target = new Float32Array((Web.W + 1) * (Web.M + 1) * 3);
+  geo = gridGeometry(Web.M, Web.W);
+  back: THREE.BufferGeometry;
+  group = new THREE.Group();
+  linked = false;
+  constructor(public side: number, fur: FurKind) {
+    for (let k = 0; k <= Web.M; k++) for (let j = 0; j <= Web.W; j++)
+      this.cloth.pin[k * (Web.W + 1) + j] = j === 0 || j === Web.W ? 1 : 0.004;
+    const uv = this.geo.getAttribute('uv') as THREE.BufferAttribute;
+    for (let k = 0; k <= Web.M; k++) for (let j = 0; j <= Web.W; j++) uv.setXY(k * (Web.W + 1) + j, j * 0.06, k * 0.05);
+    // face arrière : mêmes sommets, normales opposées, triangles retournés (fourrure des deux côtés)
+    this.back = new THREE.BufferGeometry();
+    this.back.setAttribute('position', this.geo.getAttribute('position'));
+    this.back.setAttribute('uv', uv);
+    this.back.setAttribute('normal', new THREE.BufferAttribute(new Float32Array((Web.W + 1) * (Web.M + 1) * 3), 3));
+    const idx = Array.from(this.geo.getIndex()!.array);
+    for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; }
+    this.back.setIndex(idx);
+    const m1 = furrify(new THREE.Mesh(this.geo), fur), m2 = furrify(new THREE.Mesh(this.back), fur);
+    m1.castShadow = true;
+    this.group.add(m1, m2);
+  }
+  update(dt: number, torso: Float32Array, arm: Arm, slack: number, collide: (p: Float32Array, i: number) => void) {
+    const { W, M } = Web, T = this.target, C = this.cloth;
+    const jA = this.side < 0 ? NU / 4 : (3 * NU) / 4;
+    for (let k = 0; k <= M; k++) {
+      const iA = Math.round(0.16 * NV + (ROW_SHOULDER - 0.16 * NV) * (k / M));
+      const iB = Math.round(Arm.SEG * (0.9 - 0.68 * (k / M)));
+      const a = (iA * NU + jA) * 3, b = (iB * Arm.RAD + Arm.RAD / 2) * 3;
+      for (let j = 0; j <= W; j++) {
+        const t = j / W, o = (k * (W + 1) + j) * 3;
+        for (let c = 0; c < 3; c++) T[o + c] = torso[a + c] + (arm.cloth.pos[b + c] - torso[a + c]) * t;
+      }
+    }
+    if (!this.linked) {
+      this.linked = true;
+      const id = (k: number, j: number) => k * (W + 1) + j;
+      for (let k = 0; k <= M; k++) {
+        // largeur de repos : celle d'un poncho bras écartés (le tissu pend quand les bras sont baissés)
+        const across = Math.max(C.dist(T, id(k, 0), id(k, W)), (0.12 + 0.55 * (1 - k / M)) * (0.8 + 0.2 * slack)) / W;
+        for (let j = 0; j <= W; j++) {
+          if (j < W) C.link(id(k, j), id(k, j + 1), across);
+          if (j < W - 1) C.link(id(k, j), id(k, j + 2), across * 2, 0.4);
+          if (k < M) {
+            const along = Math.max(0.02, C.dist(T, id(k, j), id(k + 1, j)) * 1.04);
+            C.link(id(k, j), id(k + 1, j), along);
+            if (j < W) C.link(id(k, j), id(k + 1, j + 1), Math.hypot(along, across), 0.5);
+          }
+        }
+      }
+    }
+    C.step(dt, T, collide, 6, 2);
+    const pos = this.geo.getAttribute('position') as THREE.BufferAttribute;
+    (pos.array as Float32Array).set(C.pos);
+    pos.needsUpdate = true;
+    this.geo.computeVertexNormals();
+    const n1 = this.geo.getAttribute('normal').array as Float32Array, n2 = this.back.getAttribute('normal') as THREE.BufferAttribute;
+    for (let i = 0; i < n1.length; i++) (n2.array as Float32Array)[i] = -n1[i];
+    n2.needsUpdate = true;
+    this.geo.computeBoundingSphere(); this.back.boundingSphere = this.geo.boundingSphere;
+  }
+  reset() { this.cloth.reset(); this.linked = false; }
+}
+
 export class Muppet {
   root = new THREE.Group();
   fur: FurKind; shortFur: FurKind; browFur: FurKind;
@@ -360,6 +429,7 @@ export class Muppet {
   private rowInv: THREE.Matrix3[] = [];
   /** Ampleur du tissu : 0 = moulant, 1 = peignoir, 2 = très ample. */
   slack = 1;
+  webs: [Web, Web];
   private lastHead = new THREE.Vector3(); private lastHeadVel = new THREE.Vector3(); private headAcc = new THREE.Vector3();
   skeleton: THREE.LineSegments;
   joints: THREE.Points;
@@ -393,16 +463,31 @@ export class Muppet {
     // googly eyes collés sur le dessus de la tête, orientés selon la surface
     this.eyes = [new Eye(-1, 0.155, this.shortFur, this.browFur), new Eye(1, 0.155, this.shortFur, this.browFur)];
     for (const e of this.eyes) {
-      const th = e.side * 0.56, v = 0.52;
+      // un peu décalés l'un de l'autre, collés à la surface (la fourrure est rasée dessous)
+      const th = e.side < 0 ? -0.55 : 0.6, v = e.side < 0 ? 0.5 : 0.56;
       const p0 = headBase(th, v, new THREE.Vector3());
-      const n = new THREE.Vector3(e.side * 0.18, 0.12, 1).normalize();   // tournés vers la caméra
-      e.group.position.copy(p0).addScaledVector(n, 0.095);
+      const du = headBase(th + 0.02, v, new THREE.Vector3()).sub(headBase(th - 0.02, v, new THREE.Vector3()));
+      const dv = headBase(th, v + 0.02, new THREE.Vector3()).sub(headBase(th, v - 0.02, new THREE.Vector3()));
+      const n = new THREE.Vector3().crossVectors(du, dv).normalize().lerp(new THREE.Vector3(0, 0.1, 1).normalize(), 0.35).normalize();
+      e.group.position.copy(p0).addScaledVector(n, 0.01);
       e.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
       this.head.add(e.group);
     }
 
+    // fourrure rasée sous et autour des yeux
+    const cut = new Float32Array((NH + 1) * (NU + 1));
+    const hb = new THREE.Vector3();
+    for (let i = 0; i <= NH; i++) for (let j = 0; j <= NU; j++) {
+      headBase(-Math.PI + (j / NU) * Math.PI * 2, i / NH, hb);
+      let c = 0;
+      for (const e of this.eyes) c = Math.max(c, 1 - smooth(e.R * 1.0, e.R * 1.55, hb.distanceTo(e.group.position)));
+      cut[i * (NU + 1) + j] = c * 0.9;
+    }
+    this.headGeo.setAttribute('furCut', new THREE.BufferAttribute(cut, 1));
     this.arms = [new Arm(-1, this.fur, this.shortFur), new Arm(1, this.fur, this.shortFur)];
     for (const a of this.arms) { this.root.add(a.mesh); this.root.add(a.hand.group); }
+    this.webs = [new Web(-1, this.fur), new Web(1, this.fur)];
+    for (const w of this.webs) this.root.add(w.group);
 
     // écusson-drapeau en feutre cousu sur le torse
     const fg = new THREE.PlaneGeometry(0.22, 0.145, 12, 1);
@@ -553,7 +638,7 @@ export class Muppet {
       e.step(Math.min(dt, 0.05), look, acc);
       e.pupil.scale.set(P.pupil, P.pupil, 1);
       e.setLid(P.lid + (i === 1 ? P.lidAsym : -P.lidAsym * 0.3), P.lidTilt);
-      e.brow.position.y = e.R + 0.05 + P.brow * 0.04 + (i === 1 ? P.browAsym * 0.035 : 0);
+      e.brow.position.y = e.R + 0.055 + P.brow * 0.04 + (i === 1 ? P.browAsym * 0.035 : 0);
       e.brow.rotation.z = e.side * P.browTilt * 0.45;
     });
 
@@ -569,6 +654,22 @@ export class Muppet {
       a.update(S, out, T, pole, hpz.palm.clone().applyQuaternion(sf.q), hpz.dir.clone().applyQuaternion(sf.q), dt, this.slack);
       a.hand.pose(hpz.curl, hpz.spread, t);
     }
+    // pans de poncho entre les flancs et les manches
+    const fr0 = f[0];
+    const bodyCollide = (Pp: Float32Array, idx: number) => {
+      const k = idx * 3;
+      const i = Math.max(0, Math.min(NV, Math.round((Pp[k + 1] - fr0.p.y) / (LH / NV))));
+      const fr = f[i];
+      v2.set(Pp[k] - fr.p.x, Pp[k + 1] - fr.p.y, Pp[k + 2] - fr.p.z).applyMatrix3(this.rowInv[i]);
+      const v = i / NV, rx = keys(v, RX) * 0.98, rz = keys(v, RZ) * 0.98;
+      const e = (v2.x / rx) ** 2 + (v2.z / rz) ** 2;
+      if (e < 1 && e > 1e-6) {
+        v2.x /= Math.sqrt(e); v2.z /= Math.sqrt(e);
+        v2.applyQuaternion(fr.q).add(fr.p);
+        Pp[k] = v2.x; Pp[k + 1] = v2.y; Pp[k + 2] = v2.z;
+      }
+    };
+    this.webs.forEach((w, i) => w.update(dt, this.torso.pos, this.arms[i], this.slack, bodyCollide));
 
     // l'écusson suit le tissu (particule de devant, à mi-hauteur)
     const C2 = this.torso.pos, iF = Math.round(0.5 * NV), jF = NU / 2;
@@ -589,6 +690,7 @@ export class Muppet {
     this.slack = v;
     this.torso.reset(); this.torsoLinked = false;
     for (const a of this.arms) a.resetCloth();
+    for (const w of this.webs) w.reset();
   }
   /** Poche de la bouche, recalculée à partir des deux bords (lèvre du corps, lèvre de la tête). */
   private updatePocket(body: THREE.BufferAttribute, head: THREE.BufferAttribute) {
