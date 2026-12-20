@@ -79,7 +79,7 @@ let manualHead: THREE.Vector2 | null = null;
 function setPower(p: PowerId) {
   power = p;
   const info = POWERS[p];
-  muppet.setColors(info.fur, info.nose, info.brow);
+  muppet.setColors(info.fur, info.brow);
   muppet.setFlag(drawFlag(p));
   document.querySelectorAll<HTMLButtonElement>('[data-power]').forEach((b) => b.classList.toggle('on', b.dataset.power === p));
 }
