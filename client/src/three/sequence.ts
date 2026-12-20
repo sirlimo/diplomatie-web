@@ -64,7 +64,9 @@ export function buildScenes(record: PhaseRecord, center: (prov: string) => [numb
         : won ? `${POWER_INFO[won.power].name} entre en ${locName(k)}` : `Avancée bloquée vers ${locName(k)}`;
       const provs = new Set<string>([k]);
       for (const o of os) { provs.add(locOf(o)); if (o.order.type === 'C') provs.add(provOf(o.order.from)); }
-      scenes.push({ title, lines: os.map(line), orders: os, provs: [...provs], press: press?.on ? pressPlan(record, k, os, press) : undefined });
+      // conférence de presse seulement quand c'est intéressant : un centre en jeu, ou plusieurs pays qui se disputent la case
+      const worth = powers.size > 1 || !!PROV[k]?.sc || os.some((o) => o.dislodged);
+      scenes.push({ title, lines: os.map(line), orders: os, provs: [...provs], press: press?.on && worth ? pressPlan(record, k, os, press) : undefined });
     }
   } else {
     // retraites et ajustements : une scène par puissance
@@ -86,9 +88,9 @@ export function buildScenes(record: PhaseRecord, center: (prov: string) => [numb
 type Role = 'prend' | 'chasse' | 'gagne' | 'avance' | 'perdCentre' | 'deloge' | 'rebond' | 'tient' | 'soutien';
 const PHRASES: Record<Role, string[]> = {
   prend: ['{lieu} est à nous ! Merci pour l’accueil.', 'Nous ne faisons que passer… pour toujours.', 'Libérée ! Enfin, disons… occupée.', 'On garde les clés, c’est plus simple.', 'Nous apportons la civilisation. Et des canons.'],
-  chasse: ['Ils sont partis sans laisser d’adresse.', 'Place nette en {lieu} ! Au suivant.', 'Il ne fallait pas se garer là.', 'Une expulsion tout à fait cordiale.'],
+  chasse: ['Ils sont partis sans laisser d’adresse.', 'Place nette ! {lieu} est libre. Au suivant.', 'Il ne fallait pas se garer là.', 'Une expulsion tout à fait cordiale.'],
   gagne: ['Que le meilleur gagne. C’est-à-dire nous.', 'Victoire ! J’avais tout prévu, évidemment.', 'Ils ont reculé. Nous, jamais.'],
-  avance: ['Belle journée pour une promenade en {lieu}.', 'Nos troupes avancent, comme prévu.', 'Rien à signaler, juste du tourisme armé.', 'Un petit pas pour l’armée, un grand pas pour l’empire.', 'On s’installe en {lieu}, il paraît que la vue est jolie.'],
+  avance: ['Belle journée pour une promenade. Direction {lieu} !', 'Nos troupes avancent, comme prévu.', 'Rien à signaler, juste du tourisme armé.', 'Un petit pas pour l’armée, un grand pas pour l’empire.', '{lieu} ? Il paraît que la vue est jolie, on s’installe.'],
   perdCentre: ['C’est un malentendu, {lieu} était un prêt !', 'Je proteste vigoureusement. Par écrit.', 'Profitez-en, ce ne sera pas long.', 'Trahison ! J’appelle mon ambassadeur.', '{lieu} ? On n’y tenait pas tant que ça.'],
   deloge: ['Repli stratégique. Très stratégique.', 'Nous reviendrons. Avec des renforts.', 'On m’avait promis la paix ! Menteurs !', 'Je ne commenterai pas. Si : c’est scandaleux.'],
   rebond: ['Nous voulions juste vérifier que la porte était fermée.', 'Bon. On réessaiera au printemps.', 'C’était un exercice. Un simple exercice.', 'Après vous. Non, après vous !'],

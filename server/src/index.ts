@@ -117,6 +117,16 @@ io.on('connection', (socket) => {
   const quiet = <T>(event: string, fn: (p: T) => void) => socket.on(event, (p: T) => { try { fn(p); } catch { /* ignoré */ } });
   quiet<{ x: number; z: number; rot: number; y?: number }>('avatar:move', (p) => hub.move(socket, p));
   quiet<{ kind: Parameters<SocialHub['emote']>[1] }>('avatar:emote', (p) => hub.emote(socket, p.kind));
+  // conférence de presse : l'orateur a fini de parler (tous les écrans passent à la suite)
+  quiet<{ key: string }>('press:done', (p) => {
+    const gid = socket.data.gameId as string | undefined;
+    const g = gid ? games.games.get(gid) : undefined;
+    const user = userOf(socket);
+    if (!g || !user || typeof p?.key !== 'string' || p.key.length > 120) return;
+    const power = games.powerOf(g, user.id);
+    if (!power || !p.key.endsWith(`|${power}`)) return;
+    io.to(`game:${g.id}`).emit('press:done', { gameId: g.id, key: p.key });
+  });
   quiet<{ mic: boolean; speaking: boolean }>('voice:state', (p) => hub.voiceState(socket, p));
   socket.on('rtc:signal', async (p: { to: string; data: unknown }) => {
     const gid = socket.data.gameId;

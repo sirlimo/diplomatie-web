@@ -60,6 +60,8 @@ export interface BoardProps {
   puppets?: (p: Power) => PuppetCfg;
   /** Conférence de presse après chaque scène de la résolution. */
   press?: PressOpts;
+  /** Conférence de presse : la prise de parole continue-t-elle (orateur pas fini) ? */
+  pressHold?: (scene: number, turn: number, powers: Power[]) => boolean;
   /** Fenêtre affichée au-dessus d'une unité (menu d'ordres). */
   unitMenu?: { loc: string; type: 'A' | 'F'; node: React.ReactNode };
 }
@@ -148,7 +150,7 @@ function Inside(props: BoardProps) {
   );
 }
 
-function Scene({ state, arrows, highlights, selected, focus, unitMenu, pending, cinematic, onAnimScene, puppets, press, onProvinceClick, onProvinceRightClick, onHover, anim, onAnimDone, mode, avatars, mySid, closed, pigeons, palaceCounts, onPalaceClick }: BoardProps) {
+function Scene({ state, arrows, highlights, selected, focus, unitMenu, pending, cinematic, onAnimScene, puppets, press, pressHold, onProvinceClick, onProvinceRightClick, onHover, anim, onAnimDone, mode, avatars, mySid, closed, pigeons, palaceCounts, onPalaceClick }: BoardProps) {
   const hl = useMemo(() => new Set(highlights), [highlights]);
   const [seq, setSeq] = useState<{ key: number; i: number; scenes: SeqScene[] } | null>(null);
   const pendingSet = useMemo(() => (mode === 'diplomat' ? undefined : new Set(pending ?? [])), [pending, mode]);
@@ -180,7 +182,7 @@ function Scene({ state, arrows, highlights, selected, focus, unitMenu, pending, 
       <UnitScale.Provider value={mode === 'diplomat' ? 0.42 : 1.15}>
       {anim
         ? <AnimatedUnits key={anim.key} record={anim.record} after={state} onDone={onAnimDone} onProvinceClick={onProvinceClick}
-            sequence={!cinematic} press={press} onScene={(i, sc, turn) => { setSeq({ key: anim.key, i, scenes: sc }); onAnimScene?.(sc[i] ? { i, n: sc.length, scene: sc[i], turn } : null); }} />
+            sequence={!cinematic} press={press} hold={pressHold} onScene={(i, sc, turn) => { setSeq({ key: anim.key, i, scenes: sc }); onAnimScene?.(sc[i] ? { i, n: sc.length, scene: sc[i], turn } : null); }} />
         : <Units state={state} units={state.units} dislodged={state.dislodged.map((d) => d.unit)} selected={selected} pending={pendingSet} onProvinceClick={onProvinceClick} />}
       </UnitScale.Provider>
       {(anim
@@ -745,12 +747,15 @@ interface AnimItem {
 const SCENE_MS = 2800;
 const sceneCenter = (p: string): [number, number] => { const [x, , z] = anchor(p); return [x, z]; };
 
-function AnimatedUnits({ record, onDone, onProvinceClick, sequence, onScene, press }: {
+function AnimatedUnits({ record, onDone, onProvinceClick, sequence, onScene, press, hold }: {
   record: PhaseRecord; after: GameState; onDone?: () => void; onProvinceClick?: (p: string) => void;
   /** Résolution jouée scène par scène, caméra en survol. */
   sequence?: boolean; onScene?: (i: number, scenes: SeqScene[], turn: number | null) => void;
   press?: PressOpts;
+  /** la prise de parole `turn` de la scène `scene` doit-elle continuer ? */
+  hold?: (scene: number, turn: number, powers: Power[]) => boolean;
 }) {
+  const acc = useRef(0);
   const start = useRef<number | null>(null);
   const refs = useRef<(THREE.Group | null)[]>([]);
   const done = useRef(false);
@@ -828,9 +833,23 @@ function AnimatedUnits({ record, onDone, onProvinceClick, sequence, onScene, pre
 
   useFrame(({ clock }, dt) => {
     const now = clock.elapsedTime * 1000;
-    if (start.current === null) start.current = now;
-    const elapsed = now - start.current;
+    if (start.current === null) { start.current = now; acc.current = 0; }
+    // horloge de la résolution : elle s'arrête au bout d'une prise de parole tant que l'orateur n'a pas fini
+    let elapsed = acc.current + (now - start.current);
+    start.current = now;
     const n = scenes.length;
+    if (sequence && hold) {
+      let ci = -1;
+      for (let i = 0; i < n; i++) if (acc.current >= starts[i]) ci = i;
+      if (ci >= 0 && scenes[ci].press) {
+        let end = starts[ci] + SCENE_MS;
+        for (let j = 0; j < scenes[ci].press!.turns.length; j++) {
+          const t0 = end; end += scenes[ci].press!.turns[j].ms;
+          if (acc.current >= t0 && acc.current < end && elapsed >= end - 1 && hold(ci, j, scenes[ci].press!.turns[j].powers)) { elapsed = end - 1; break; }
+        }
+      }
+    }
+    acc.current = elapsed;
     const total = sequence ? (n ? starts[n - 1] + SCENE_MS + pressMs(scenes[n - 1]) : SCENE_MS) + 400 : ANIM_MS;
     const gt = Math.min(1, elapsed / total);
     let cur = sequence ? (n ? 0 : -1) : -1;

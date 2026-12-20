@@ -14,6 +14,7 @@ import { OpeningAssistant, PhaseTip } from './panels/Guide';
 import { local } from './localDiplomat';
 import { voice } from './voice';
 import { PressConference } from './panels/PressConference';
+import { pressVoice } from './pressVoice';
 import { defaultPuppet } from './carton/puppet';
 import type { PuppetCfg } from '@diplo/shared';
 
@@ -29,6 +30,10 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
   const [studio, setStudio] = useState(false);
   const [pressOn, setPressOn] = useState(() => localStorage.getItem('press.on') !== '0');
   const rosterRef = useRef<PresencePayload['roster']>([]);
+  /** prises de parole terminées (clic sur « J'ai fini »), et depuis quand on attend chacune */
+  const pressDone = useRef(new Set<string>());
+  const pressWait = useRef(new Map<string, number>());
+  const [, bump] = useState(0);
   const [draft, setDraft] = useState<Order[]>([]);
   const [editor, setEditor] = useState<Editor>(emptyEditor);
   const [hover, setHover] = useState<string | null>(null);
@@ -124,13 +129,15 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
     socket.on('social:feed', onFeed);
     socket.on('space:knock', onKnock);
     socket.on('space:answered', onAnswered);
+    const onPressDone = (d: { gameId: string; key: string }) => { if (d.gameId === id) { pressDone.current.add(d.key); bump((n) => n + 1); } };
+    socket.on('press:done', onPressDone);
     socket.on('connect', watch);
     if (socket.connected) watch();
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => {
       socket.off('game:state', onState); socket.off('phase:resolved', onResolved); socket.off('presence', onPresence);
       socket.off('avatar:blocked', onBlocked); socket.off('avatar:teleport', onTeleport); socket.off('social:feed', onFeed);
-      socket.off('space:knock', onKnock); socket.off('space:answered', onAnswered); socket.off('connect', watch);
+      socket.off('space:knock', onKnock); socket.off('space:answered', onAnswered); socket.off('press:done', onPressDone); socket.off('connect', watch);
       clearInterval(t);
     };
   }, [id]);
@@ -200,6 +207,19 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
   const humans = game.options?.sandbox ? [] : POWERS.filter((p) => game.seats[p] && !game.seats[p]!.bot);
   const names = Object.fromEntries(POWERS.map((p) => [p, game.seats[p] && !game.seats[p]!.bot ? game.seats[p]!.name : undefined])) as Partial<Record<Power, string>>;
   const showPress = !!anim && cinema === null && !!animScene?.scene.press && animScene.turn !== null;
+  // joueurs connectés : eux parlent dans leur micro ; un joueur absent est remplacé par sa petite phrase lue
+  const online = new Set((presence.roster ?? []).map((r) => r.power));
+  const liveHumans = humans.filter((p) => online.has(p));
+  const pressKey = (scene: number, turn: number, p: Power) => `${anim?.record.name}|${scene}|${turn}|${p}`;
+  /** La prise de parole continue tant qu'un bot n'a pas fini sa phrase, ou qu'un joueur n'a pas cliqué « J'ai fini » (2 min au plus). */
+  const pressHold = (scene: number, turn: number, powers: Power[]) => {
+    const k = pressKey(scene, turn, 'X' as Power);
+    const since = pressWait.current.get(k) ?? Date.now();
+    pressWait.current.set(k, since);
+    if (Date.now() - since > 120000) return false;
+    const liveNow = new Set((rosterRef.current ?? []).map((r) => r.power));
+    return powers.some((p) => (humans.includes(p) && liveNow.has(p) ? !pressDone.current.has(pressKey(scene, turn, p)) : pressVoice.busy(p)));
+  };
   const speakingHumans = () => new Set((rosterRef.current ?? []).filter((r) => r.speaking).map((r) => r.power));
 
   const push = (orders: Order[], ready = false) => {
@@ -387,6 +407,7 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
           palaceEdit={inPalace && inPalace === my ? palaceEditHandlers(game, my) : undefined}
           puppets={puppetOf}
           press={{ on: pressOn, humans }}
+          pressHold={pressHold}
         />
       </div>
 
@@ -429,7 +450,9 @@ export function GameScreen({ id, code, me }: { id: string; code?: string; me: Me
         </div>
       )}
       {showPress && animScene && (
-        <PressConference scene={animScene.scene} turn={animScene.turn!} puppets={puppetOf} humans={humans} names={names} my={my} speakingHumans={speakingHumans} />
+        <PressConference scene={animScene.scene} turn={animScene.turn!} puppets={puppetOf} humans={liveHumans} names={names} my={my} speakingHumans={speakingHumans}
+          done={(p) => pressDone.current.has(pressKey(animScene.i, animScene.turn!, p))}
+          onDone={() => my && socket.emit('press:done', { key: pressKey(animScene.i, animScene.turn!, my) })} />
       )}
       {studio && my && (
         <div className="studio-bg">

@@ -390,3 +390,4 @@ label.check input { width: auto; }
 .studio-head { display: flex; align-items: center; gap: 12px; padding: 10px 16px; color: #f3ead8; border-bottom: 1px solid #3a2328; }
 .studio-head h2 { margin: 0; font: 700 18px Cinzel, serif; color: #e9c46a; flex: 1; }
 .studio iframe { flex: 1; border: 0; width: 100%; background: #140a0c; }
+.press-end { align-self: flex-end; margin-top: 4px; padding: 6px 14px; font-size: 13px; }

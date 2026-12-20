@@ -118,9 +118,11 @@ function Stage({ cast, speakers, puppets, emotions, talkOf }: {
   );
 }
 
-export function PressConference({ scene, turn, puppets, humans, names, my, speakingHumans }: {
+export function PressConference({ scene, turn, puppets, humans, names, my, speakingHumans, done, onDone }: {
   scene: SeqScene; turn: number; puppets: (p: Power) => PuppetCfg; humans: Power[];
   names: Partial<Record<Power, string>>; my: Power | null; speakingHumans: () => Set<Power>;
+  /** ce joueur a-t-il dit qu'il avait fini ? */
+  done: (p: Power) => boolean; onDone: () => void;
 }) {
   const plan = scene.press!;
   const speakers = plan.turns[turn]?.powers ?? [];
@@ -162,10 +164,11 @@ export function PressConference({ scene, turn, puppets, humans, names, my, speak
             <i style={{ background: POWER_INFO[p].color }} />
             <b>{POWER_INFO[p].name}{names[p] ? ` · ${names[p]}` : ''}</b>
             {humans.includes(p)
-              ? <span>{p === my ? '🎙 À toi ! Réponds à la presse dans ton micro.' : '🎙 a la parole'}{p === my && plan.lines[p] ? <em> Une idée : « {plan.lines[p]} »</em> : null}</span>
+              ? <span>{done(p) ? '✅ a terminé' : p === my ? '🎙 À toi ! Réponds à la presse dans ton micro.' : '🎙 a la parole… (la conférence attend la fin de son intervention)'}{p === my && !done(p) && plan.lines[p] ? <em> Une idée : « {plan.lines[p]} »</em> : null}</span>
               : <span>« {plan.lines[p]} »</span>}
           </div>
         ))}
+        {meUp && my && !done(my) && <button className="btn press-end" onClick={onDone}>✅ J’ai fini, fin de la conférence</button>}
         {meUp && !voice.enabled && <div className="press-hint">Active ton micro (🎙 en bas à droite) pour que tout le monde t’entende.</div>}
       </div>
     </div>
