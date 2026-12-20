@@ -33,7 +33,7 @@ e = (mosaic[y0, x0] * (1 - fx) * (1 - fy) + mosaic[y0, x0 + 1] * fx * (1 - fy)
 e = np.maximum(e, 0)
 # léger flou pour un relief lisse
 k = np.array([1, 2, 1], dtype=np.float32) / 4
-for _ in range(2):
+for _ in range(5):
     e = np.apply_along_axis(lambda v: np.convolve(v, k, mode='same'), 0, e)
     e = np.apply_along_axis(lambda v: np.convolve(v, k, mode='same'), 1, e)
 q = np.clip(np.round(np.sqrt(e / 4500) * 255), 0, 255).astype(np.uint8)  # ligne par ligne, y croissant (sud -> nord)

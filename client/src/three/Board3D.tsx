@@ -88,7 +88,7 @@ export function Board3D(props: BoardProps) {
         // vue Ordres : orientation verrouillée (nord en haut), on ne fait que glisser et zoomer
         enableRotate={!locked} screenSpacePanning={false}
         mouseButtons={locked ? { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN } : { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }}
-        minDistance={diplo ? 0.8 : 8} maxDistance={inPalace ? 14 : 60} enableDamping
+        minDistance={diplo ? 0.3 : 8} maxDistance={inPalace ? 14 : 60} enableDamping
         zoomToCursor={locked} autoRotate={!!props.cinematic} autoRotateSpeed={0.6} />
       <CameraModes mode={props.mode ?? 'orders'} cinematic={!!props.cinematic} />
       <Inside {...props} />

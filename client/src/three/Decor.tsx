@@ -2,7 +2,7 @@
 import { useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { ARMY_ADJ, CAPITAL, PALACE_XZ, POWERS, PROV, PROVINCES, geoXZ, isNeutralLand, layoutOf, provinceAt, surfaceAt, type Season } from '@diplo/shared';
+import { ARMY_ADJ, CAPITAL, PALACE_XZ, POWERS, PROV, PROVINCES, geoXZ, isNeutralLand, layoutOf, provinceAt, reliefAt, surfaceAt, type Season } from '@diplo/shared';
 import { Puffs } from './UnitModels';
 import { ReliefK } from './terrain';
 
@@ -682,9 +682,8 @@ function Roads() {
   );
 }
 
-function treeSpots(): TreeSpot[] {
-  const rand = rng(1901);
-  const out: TreeSpot[] = [];
+/** Emplacements à garder libres (pions, centres, noms, palais, monuments). */
+function decorBlockers(): [number, number, number][] {
   const blockers: [number, number, number][] = [];
   for (const p of PROVINCES) {
     const l = layoutOf(p.id);
@@ -694,6 +693,64 @@ function treeSpots(): TreeSpot[] {
   }
   for (const [x, z] of Object.values(PALACE_XZ)) blockers.push([x, z, 1.2]);
   for (const [x, z] of Object.values(LANDMARK_SPOTS)) blockers.push([x, z, 0.5]);
+  return blockers;
+}
+
+interface PeakSpot { x: number; z: number; s: number; r: number }
+let peakCache: PeakSpot[] | null = null;
+/** Montagnes posées sur les vrais massifs (Alpes, Pyrénées, Carpates, Scandinavie…), d'après l'altitude. */
+function peakSpots(): PeakSpot[] {
+  if (peakCache) return peakCache;
+  const rand = rng(1815);
+  const blockers = decorBlockers();
+  const out: PeakSpot[] = [];
+  for (let x = -24; x < 25; x += 0.28) {
+    for (let z = -23; z < 23; z += 0.28) {
+      const px = x + (rand() - 0.5) * 0.22, pz = z + (rand() - 0.5) * 0.22;
+      const rel = reliefAt(px, pz);
+      if (rel < 0.3 || rand() > Math.min(0.9, (rel - 0.3) * 4)) continue;
+      const prov = provinceAt(px, pz);
+      if (!(prov && PROV[prov].type !== 'sea') && !isNeutralLand(px, pz)) continue;
+      const s = 0.45 + rel * 0.9 + rand() * 0.2;
+      if (blockers.some(([bx, bz, r]) => Math.hypot(bx - px, bz - pz) < r + s * 0.12)) continue;
+      out.push({ x: px, z: pz, s, r: rand() * Math.PI * 2 });
+    }
+  }
+  peakCache = out;
+  return out;
+}
+
+function Peaks({ season }: { season: Season }) {
+  const k = useContext(ReliefK);
+  const spots = useMemo(() => peakSpots(), []);
+  const rock = useMemo(() => new THREE.ConeGeometry(0.16, 0.2, 5).translate(0, 0.08, 0), []);
+  const cap = useMemo(() => new THREE.ConeGeometry(0.068, 0.075, 5).translate(0, 0.143, 0), []);
+  const refs = [useRef<THREE.InstancedMesh>(null), useRef<THREE.InstancedMesh>(null)];
+  useLayoutEffect(() => {
+    const m = new THREE.Matrix4();
+    spots.forEach((sp, i) => {
+      m.compose(new THREE.Vector3(sp.x, surfaceAt(sp.x, sp.z) - 0.01, sp.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), sp.r), new THREE.Vector3(sp.s, sp.s * 0.85, sp.s));
+      for (const r of refs) r.current!.setMatrixAt(i, m);
+    });
+    for (const r of refs) r.current!.instanceMatrix.needsUpdate = true;
+  }, [spots, k]);
+  return (
+    <group>
+      <instancedMesh ref={refs[0]} args={[rock, undefined, spots.length]} castShadow receiveShadow raycast={() => null}>
+        <meshStandardMaterial color="#8a8172" flatShading roughness={1} />
+      </instancedMesh>
+      <instancedMesh ref={refs[1]} args={[cap, undefined, spots.length]} raycast={() => null}>
+        <meshStandardMaterial color={season === 'S' ? '#f3f3f0' : '#ffffff'} flatShading roughness={0.8} />
+      </instancedMesh>
+    </group>
+  );
+}
+
+function treeSpots(): TreeSpot[] {
+  const rand = rng(1901);
+  const out: TreeSpot[] = [];
+  const blockers = decorBlockers();
+  for (const pk of peakSpots()) blockers.push([pk.x, pk.z, pk.s * 0.17]);
   for (let x = -22; x < 24; x += 0.2) {
     for (let z = -22; z < 21; z += 0.2) {
       const px = x + (rand() - 0.5) * 0.18, pz = z + (rand() - 0.5) * 0.18;
@@ -781,6 +838,7 @@ export function Decor({ season, sparse }: { season: Season; sparse?: boolean }) 
         return <group key={p} position={[x, surfaceAt(x, z), z]} scale={[k, k * 0.8, k]}>{l.el()}</group>;
       })}
       <Roads />
+      <Peaks season={season} />
       <Forest season={season} />
     </group>
   );

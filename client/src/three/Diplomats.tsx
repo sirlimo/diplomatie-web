@@ -142,7 +142,7 @@ const EMOTE_ICON = Object.fromEntries(EMOTES.map((e) => [e.kind, e.icon]));
 
 /** Un diplomate (le sien ou celui d'un autre), interpolé vers sa position. */
 /** Taille du diplomate sur la carte (dans un palais : 1). */
-export const MAP_AVATAR_SCALE = 0.5;
+export const MAP_AVATAR_SCALE = 0.18;
 
 export function DiplomatAvatar({ a, isMe, inPalace }: { a: Avatar; isMe: boolean; inPalace?: boolean }) {
   const g = useRef<THREE.Group>(null);
@@ -214,7 +214,7 @@ export function DiplomatAvatar({ a, isMe, inPalace }: { a: Avatar; isMe: boolean
     <group ref={g} scale={inPalace ? 1 : MAP_AVATAR_SCALE}>
       <group ref={body}>
         <DiplomatModel color={color} walking={walking} onSea={onSea} emote={a.emote} />
-        <Label text={`${a.mic ? (a.speaking ? '🔊 ' : '🎙 ') : ''}${a.name}`} y={0.98} height={0.2} bg={isMe ? 'rgba(224,180,60,0.92)' : 'rgba(20,24,32,0.78)'} fg={isMe ? '#1d1608' : '#fff'} />
+        <Label text={`${a.mic ? (a.speaking ? '🔊 ' : '🎙 ') : ''}${a.name}`} y={inPalace ? 0.98 : 1.02} height={inPalace ? 0.2 : 0.26} bg={isMe ? 'rgba(224,180,60,0.92)' : 'rgba(20,24,32,0.78)'} fg={isMe ? '#1d1608' : '#fff'} />
       </group>
       <group ref={plane} visible={false}>
         <Biplane color={color} propRef={prop} />
@@ -405,7 +405,7 @@ export function LocalDiplomatController({ active, bounds }: { active: boolean; b
       local.rot = Math.atan2(fl.tx - fl.fx, fl.tz - fl.fz);
       if (t >= 1) { local.flight = null; local.x = fl.tx; local.z = fl.tz; }
     } else {
-      const speed = (bounds ? (keys.has('shift') ? 4.2 : 2.4) : (keys.has('shift') ? 2.1 : 1.1)) * dt;
+      const speed = (bounds ? (keys.has('shift') ? 4.2 : 2.4) : (keys.has('shift') ? 1.5 : 0.75)) * dt;
       // direction relative à la caméra
       const fwd = new THREE.Vector3();
       camera.getWorldDirection(fwd);
@@ -452,11 +452,11 @@ export function LocalDiplomatController({ active, bounds }: { active: boolean; b
     }
     // caméra : la cible suit le diplomate, la caméra garde son décalage
     if (controls) {
-      const gy = bounds ? 0.6 : groundAt(local.x, local.z) + 0.25 + (fl ? 1.2 : 0);
+      const gy = bounds ? 0.6 : groundAt(local.x, local.z) + 0.1 + (fl ? 1.2 : 0);
       const target = new THREE.Vector3(local.x, gy, local.z);
       if (!init.current) {
         init.current = true;
-        const offset = bounds ? new THREE.Vector3(0, 6, 8) : new THREE.Vector3(0, 1.7, 2.3);
+        const offset = bounds ? new THREE.Vector3(0, 6, 8) : new THREE.Vector3(0, 0.8, 1.1);
         camera.position.copy(target).add(offset);
         controls.target.copy(target);
       } else {

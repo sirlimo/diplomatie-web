@@ -27,8 +27,8 @@ const RELIEF_Q: Uint8Array = (() => {
   return out;
 })();
 /** Échelle verticale du relief : discrète dans la vue Ordres, plus marquée en vue Diplomate. */
-export const RELIEF_ORDERS = 0.6;
-export const RELIEF_DIPLO = 2.0;
+export const RELIEF_ORDERS = 0.25;
+export const RELIEF_DIPLO = 0.7;
 let reliefK = RELIEF_ORDERS;
 export const setReliefScale = (k: number) => { reliefK = k; };
 export const reliefScale = () => reliefK;
