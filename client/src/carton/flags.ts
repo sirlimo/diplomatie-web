@@ -1,4 +1,4 @@
-// Couleurs de fourrure et drapeaux (1901) des sept puissances, dessinés sur un canevas.
+// Couleurs et drapeaux (1901) des sept puissances, dessinés sur un canevas (badge du personnage).
 import * as THREE from 'three';
 
 export type PowerId = 'AUS' | 'ENG' | 'FRA' | 'GER' | 'ITA' | 'RUS' | 'TUR';
@@ -39,9 +39,6 @@ export function drawFlag(p: PowerId) {
       g.fillStyle = '#f4f1ea'; g.fillRect(95, 0, 50, 160); g.fillRect(0, 55, 240, 50);
       g.fillStyle = '#d6232f'; g.fillRect(105, 0, 30, 160); g.fillRect(0, 65, 240, 30); break;
   }
-  // bord cousu, façon feutre
-  g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 8; g.strokeRect(0, 0, 240, 160);
-  g.setLineDash([7, 6]); g.strokeStyle = 'rgba(255,255,255,0.7)'; g.lineWidth = 2; g.strokeRect(9, 9, 222, 142);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   return t;
 }
