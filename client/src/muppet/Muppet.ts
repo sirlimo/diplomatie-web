@@ -295,8 +295,10 @@ class Eye {
     this.lid.position.z = R * 0.34;
     this.lidPivot.add(this.lid);
     this.group.add(this.lidPivot);
-    const bm = furrify(new THREE.Mesh(scaleUv(new THREE.CapsuleGeometry(0.026, 0.15, 4, 10), 0.17, 0.2)), browFur);
-    bm.rotation.z = Math.PI / 2; bm.position.z = 0.02;
+    // sourcil : simple trait noir légèrement arqué
+    const arc = new THREE.QuadraticBezierCurve3(new THREE.Vector3(-R * 0.85, -0.012, 0), new THREE.Vector3(0, 0.03, 0), new THREE.Vector3(R * 0.85, -0.012, 0));
+    const bm = new THREE.Mesh(new THREE.TubeGeometry(arc, 20, 0.009, 8), new THREE.MeshStandardMaterial({ color: '#0d0d0f', roughness: 0.6 }));
+    bm.position.z = 0.02; void browFur;
     this.brow.add(bm);
     this.group.add(this.brow);
   }
@@ -348,7 +350,6 @@ export class Muppet {
   private neck = new THREE.Group();       // repère du haut du corps (ligne de bouche)
   private hinge = new THREE.Group();      // charnière à l'arrière de la bouche
   head = new THREE.Group();               // repère du haut de la tête (origine = centre de la bouche)
-  private tongue: THREE.Mesh;
   arms: [Arm, Arm];
   eyes: [Eye, Eye];
   private frames: { p: THREE.Vector3; q: THREE.Quaternion }[] = [];
@@ -375,15 +376,9 @@ export class Muppet {
 
     const body = furrify(new THREE.Mesh(this.bodyGeo), this.fur); body.castShadow = true;
     this.root.add(body);
-    const pc = new Float32Array((Muppet.PS + 1) * (NU + 1) * 3);
-    for (let i = 0; i <= Muppet.PS; i++) {
-      const s = i / Muppet.PS, depth = Math.sin(Math.PI * s);           // plus sombre au fond
-      const c = new THREE.Color('#e8627a').lerp(new THREE.Color('#9a2236'), Math.pow(depth, 0.8));
-      for (let j = 0; j <= NU; j++) { const k = (i * (NU + 1) + j) * 3; pc[k] = c.r; pc[k + 1] = c.g; pc[k + 2] = c.b; }
-    }
-    this.pocketGeo.setAttribute('color', new THREE.BufferAttribute(pc, 3));
-    const pocket = new THREE.Mesh(this.pocketGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide, emissive: '#4a0c18', emissiveIntensity: 0.6 }));
-    pocket.frustumCulled = false;
+    const pocket = furrify(new THREE.Mesh(this.pocketGeo), this.shortFur);
+    const puv = this.pocketGeo.getAttribute('uv') as THREE.BufferAttribute;
+    for (let i = 0; i <= Muppet.PS; i++) for (let j = 0; j <= NU; j++) puv.setXY(i * (NU + 1) + j, (j / NU) * 2.4, (i / Muppet.PS) * 0.7);
     this.root.add(pocket);
 
     this.root.add(this.neck);
@@ -394,21 +389,14 @@ export class Muppet {
     const headMesh = furrify(new THREE.Mesh(this.headGeo), this.fur); headMesh.castShadow = true;
     this.head.add(headMesh);
     this.headMesh = headMesh;
-    this.tongue = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshStandardMaterial({ color: '#c8475d', roughness: 0.6 }));
-    this.tongue.scale.set(0.15, 0.045, 0.13);
-    this.tongue.position.set(0, -0.06, 0.06);
-    this.neck.add(this.tongue);
 
     // googly eyes collés sur le dessus de la tête, orientés selon la surface
     this.eyes = [new Eye(-1, 0.155, this.shortFur, this.browFur), new Eye(1, 0.155, this.shortFur, this.browFur)];
     for (const e of this.eyes) {
-      const th = e.side * 0.75, v = 0.66;
+      const th = e.side * 0.56, v = 0.52;
       const p0 = headBase(th, v, new THREE.Vector3());
-      const du = headBase(th + 0.02, v, new THREE.Vector3()).sub(headBase(th - 0.02, v, new THREE.Vector3()));
-      const dv = headBase(th, v + 0.02, new THREE.Vector3()).sub(headBase(th, v - 0.02, new THREE.Vector3()));
-      const n = new THREE.Vector3().crossVectors(du, dv).normalize();
-      n.lerp(new THREE.Vector3(0, 0.15, 1).normalize(), 0.7).normalize();   // un peu tournés vers la caméra
-      e.group.position.copy(p0).addScaledVector(n, 0.05);
+      const n = new THREE.Vector3(e.side * 0.18, 0.12, 1).normalize();   // tournés vers la caméra
+      e.group.position.copy(p0).addScaledVector(n, 0.095);
       e.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
       this.head.add(e.group);
     }
@@ -465,8 +453,9 @@ export class Muppet {
       for (let j = 0; j < NU; j++) {
         const th = -Math.PI + (j / NU) * Math.PI * 2;
         const front = Math.max(0, Math.cos(th));
-        const rz = rz0 + front * 0.035 * Math.sin(Math.PI * v);
-        v2.set(rx * Math.sin(th), w * w * mouthDy(th, P.smile, P.asym), rz * Math.cos(th)).applyQuaternion(f[i].q).add(f[i].p);
+        const lip = 1 + 0.08 * front * front * Math.exp(-(((v - 0.95) / 0.045) ** 2));   // bord bombé
+        const rz = (rz0 + front * 0.035 * Math.sin(Math.PI * v)) * lip;
+        v2.set(rx * lip * Math.sin(th), w * w * mouthDy(th, P.smile, P.asym), rz * Math.cos(th)).applyQuaternion(f[i].q).add(f[i].p);
         const k = (i * NU + j) * 3;
         T[k] = v2.x; T[k + 1] = v2.y; T[k + 2] = v2.z;
         if (!this.torsoLinked) uv.setXY(i * (NU + 1) + j, (j / NU) * 2.7, v * LH);
@@ -529,7 +518,8 @@ export class Muppet {
         const th = -Math.PI + (j / NU) * Math.PI * 2;
         headBase(th, v, v2);
         const r = Math.hypot(v2.x, v2.z) || 1;
-        const wr = 1 + headWrinkle(th, v, P.open) / r;
+        const fr = Math.max(0, Math.cos(th));
+        const wr = 1 + headWrinkle(th, v, P.open) / r + 0.08 * fr * fr * Math.exp(-(((v - 0.05) / 0.07) ** 2));
         v2.x *= wr; v2.z *= wr;
         v2.y += (1 - v) * (1 - v) * mouthDy(th, P.smile, P.asym);
         // commissures : seul l'avant s'ouvre ; sur les côtés et à l'arrière le tissu reste fermé
@@ -620,11 +610,11 @@ export class Muppet {
       U.set(head.getX(j), head.getY(j), head.getZ(j)).applyMatrix4(this.head.matrixWorld);
       const gap = L.distanceTo(U);
       ctrl[0].copy(L);
-      ctrl[1].copy(L).addScaledVector(upL, 0.025).lerp(Lc, 0.06);                         // lèvre roulée
+      ctrl[1].copy(L).addScaledVector(upL, 0.035).lerp(Lc, 0.12);                         // bord arrondi
       ctrl[2].copy(Lc).addScaledVector(o.subVectors(L, Lc), 0.72).addScaledVector(upL, -0.07 - gap * 0.15);  // plancher
       ctrl[3].copy(mid).addScaledVector(o.subVectors(L, Lc).add(U).sub(Uc), 0.42);          // gorge
       ctrl[4].copy(Uc).addScaledVector(o.subVectors(U, Uc), 0.72).addScaledVector(upU, 0.06 + gap * 0.1);    // palais
-      ctrl[5].copy(U).addScaledVector(upU, -0.025).lerp(Uc, 0.06);
+      ctrl[5].copy(U).addScaledVector(upU, -0.035).lerp(Uc, 0.12);
       ctrl[6].copy(U);
       for (let i = 0; i <= PS; i++) {
         // Catmull-Rom uniforme à travers les 7 points de contrôle
@@ -640,6 +630,13 @@ export class Muppet {
     }
     pp.needsUpdate = true;
     this.pocketGeo.computeVertexNormals();
+    // les poils doivent pousser vers l'intérieur de la bouche : on retourne les normales si besoin
+    const nn = this.pocketGeo.getAttribute('normal') as THREE.BufferAttribute;
+    const kf = Math.round(PS * 0.3) * (NU + 1) + NU / 2;
+    if (nn.getX(kf) * upL.x + nn.getY(kf) * upL.y + nn.getZ(kf) * upL.z < 0) {
+      for (let i = 0; i < nn.array.length; i++) (nn.array as Float32Array)[i] *= -1;
+      nn.needsUpdate = true;
+    }
   }
   setFlag(tex: THREE.Texture) {
     const m = this.flag.material as THREE.MeshStandardMaterial;
