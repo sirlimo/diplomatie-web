@@ -5,7 +5,7 @@ import { Cutout, StickerMesh, stickerThumb, ST_THICK, THICK } from './Cutout';
 import { CHARACTERS, EMOTIONS, anchors, type Emotion, type Face } from './characters';
 import { S } from './sketch';
 import { buildBadge } from './badge';
-import { STICKERS, CATS, type Cat } from './stickers';
+import { STICKERS, CATS, bbox, type Cat } from './stickers';
 import { drawFlag, POWERS, type PowerId } from './flags';
 
 const DESK = { hw: 1.4, top: 0.06, back: 0.6, front: 1.4 };
@@ -92,12 +92,23 @@ const SDEF = new Map(STICKERS.map((d) => [d.id, d]));
 let placed: { p: Placed; m: StickerMesh }[] = [];
 let selected: { p: Placed; m: StickerMesh } | null = null;
 const list = () => (cfg.stickers[cfg.char] ??= []);
-function layout(e: { p: Placed; m: StickerMesh }, i: number) {
-  e.m.group.position.set(e.p.x * S, e.p.y * S, THICK / 2 + 0.0025 + i * (ST_THICK + 0.0012));
-  e.m.group.rotation.set(0, 0, e.p.r);
-  e.m.group.scale.set(e.p.s, e.p.s, 1);
+/** rayon approximatif d'un accessoire posé (unités de conception) */
+function radius(e: { p: Placed; m: StickerMesh }) { const b = bbox(e.m.def); return Math.max(b.x1 - b.x0, b.y1 - b.y0) * 0.5 * e.p.s; }
+/** Les accessoires sont collés à plat sur la feuille ; ils ne s'empilent que là où ils se chevauchent. */
+function relayout() {
+  const z: number[] = [];
+  placed.forEach((e, i) => {
+    let zi = THICK / 2 + 0.0018;
+    for (let j = 0; j < i; j++) {
+      const o = placed[j];
+      if (Math.hypot(o.p.x - e.p.x, o.p.y - e.p.y) < radius(o) + radius(e)) zi = Math.max(zi, z[j] + ST_THICK + 0.0006);
+    }
+    z.push(zi);
+    e.m.group.position.set(e.p.x * S, e.p.y * S, zi);
+    e.m.group.rotation.set(0, 0, e.p.r);
+    e.m.group.scale.set(e.p.s, e.p.s, 1);
+  });
 }
-function relayout() { placed.forEach(layout); }
 function rebuildStickers() {
   for (const e of placed) { cut.board.remove(e.m.group); e.m.dispose(); }
   placed = list().filter((p) => SDEF.has(p.id)).map((p) => ({ p, m: new StickerMesh(SDEF.get(p.id)!) }));
@@ -135,8 +146,8 @@ function defaultSpot(cat: Cat): [number, number] {
     case 'cheveux': return [0, d.head.y + d.head.h * 0.6];
     case 'visage': return [0, (A.noseY + A.mouthY) / 2];
     case 'cou': return [0, d.sh.y - 10];
-    case 'objets': return [d.sh.w * 0.55, d.sh.y - 140];
-    case 'rigolo': return [d.head.w * 1.7, d.head.y + d.head.h * 0.9];
+    case 'objets': return [d.sh.w * 0.45, d.sh.y - 110];
+    case 'rigolo': return [d.head.w * 1.15, d.head.y + d.head.h * 0.75];
   }
 }
 

@@ -113,7 +113,7 @@ export class Cutout {
 }
 
 // ---------- accessoires en carton ----------
-export const ST_THICK = 0.012;   // carton plus fin que celui du personnage
+export const ST_THICK = 0.007;   // carton plus fin que celui du personnage
 const ST_MARGIN = 5;
 let stMats: { cap: THREE.Material; side: THREE.Material } | null = null;
 let paperBase: HTMLCanvasElement | null = null;
