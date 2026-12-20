@@ -11,7 +11,16 @@
       #app { display: grid; grid-template-rows: auto 1fr auto; height: 100%; }
       header { display: flex; align-items: center; gap: 12px; padding: 8px 12px; background: #1d1114; border-bottom: 1px solid #3a2328; flex-wrap: wrap; }
       h1 { font: 700 15px Cinzel, serif; margin: 0 8px 0 0; letter-spacing: .04em; color: #e9c46a; }
-      #stage { position: relative; min-height: 0; }
+      main { display: flex; min-height: 0; }
+      #stage { position: relative; min-height: 0; flex: 1; min-width: 0; }
+      aside { width: 250px; display: flex; flex-direction: column; background: #1d1114; border-left: 1px solid #3a2328; min-height: 0; }
+      #cats { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px; border-bottom: 1px solid #3a2328; }
+      #cats button { padding: 3px 7px; font-size: 11px; }
+      #grid { flex: 1; overflow-y: auto; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 8px; align-content: start; }
+      .thumb { background: #f3ead8; border-radius: 8px; padding: 4px; cursor: grab; display: flex; flex-direction: column; align-items: center; gap: 2px; border: 2px solid transparent; user-select: none; }
+      .thumb:hover { border-color: #e9c46a; }
+      .thumb img { width: 64px; height: 64px; pointer-events: none; }
+      .thumb span { font-size: 10px; color: #3a2a20; text-align: center; line-height: 1.1; }
       #stage canvas { display: block; touch-action: none; }
       .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
       button { background: #2a1a1e; color: #f3ead8; border: 1px solid #4a2f35; border-radius: 8px; padding: 5px 9px; font: inherit; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
@@ -37,7 +46,13 @@
         <div class="row" id="powers"></div>
         <div class="row" id="chars"></div>
       </header>
-      <div id="stage"><div id="toast"></div></div>
+      <main>
+        <div id="stage"><div id="toast"></div></div>
+        <aside>
+          <div id="cats"></div>
+          <div id="grid"></div>
+        </aside>
+      </main>
       <footer>
         <div class="row" id="emotions"></div>
         <div class="row">
@@ -48,12 +63,9 @@
           <div class="meterbox"><div id="meter"></div></div>
         </div>
         <div class="row">
-          <label class="hint">Chapeau <select id="hat"></select></label>
-          <label class="hint">Moustache <select id="must"></select></label>
-          <label class="hint">Cheveux <select id="hair"></select></label>
-          <label class="hint">Lunettes <select id="glasses"></select></label>
+          <button id="clear">🧹 Retirer tous les accessoires</button>
+          <span class="hint">Glisse un accessoire sur le personnage (ou clique dessus) · molette : taille · Maj + molette : rotation · glisse-le hors du personnage ou Suppr pour le retirer · touches 1 à 7 : émotions · Espace : démo parole</span>
         </div>
-        <span class="hint">Glisser pour tourner autour du personnage · touches 1 à 7 : émotions · Espace : démo parole</span>
       </footer>
     </div>
     <script type="module" src="/src/carton/main.ts"></script>

@@ -1,12 +1,13 @@
 // La découpe : un carton épais (tranche ondulée visible) sur lequel est collée une feuille de la même forme, dessinée au stylo.
 import * as THREE from 'three';
 import { Pen, S, CW, rng, paperCanvas, type P } from './sketch';
-import { type CharDef, type Face, silhouette, drawCharacter, anchors } from './characters';
+import { type StickerDef, drawSticker, bbox } from './stickers';
+import { type CharDef, type Face, silhouette, drawCharacter } from './characters';
 
 export const THICK = 0.03;      // épaisseur du carton (m)
 const MARGIN = 7;               // débord du carton autour de la feuille (unités de conception)
 
-function kraftTexture() {
+export function kraftTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 256;
   const g = c.getContext('2d')!; const r = rng(11);
   g.fillStyle = '#b98a57'; g.fillRect(0, 0, 256, 256);
@@ -16,7 +17,7 @@ function kraftTexture() {
   return t;
 }
 /** Tranche du carton ondulé : deux couvertures et la vague entre les deux. Une période par répétition. */
-function fluteTexture() {
+export function fluteTexture(depth = THICK) {
   const c = document.createElement('canvas'); c.width = 64; c.height = 64;
   const g = c.getContext('2d')!;
   g.fillStyle = '#4a3018'; g.fillRect(0, 0, 64, 64);               // creux sombres
@@ -25,12 +26,12 @@ function fluteTexture() {
   for (let x = 0; x <= 64; x++) { const y = 32 + 21 * Math.sin((x / 64) * Math.PI * 2); if (x) g.lineTo(x, y); else g.moveTo(x, y); }
   g.stroke();
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(1 / 0.009, 1 / THICK);
+  t.repeat.set(1 / 0.009, 1 / depth);
   return t;
 }
 
 /** Décale un polygone vers l'extérieur (bord découpé à la main, un peu irrégulier). */
-function offset(pts: P[], m: number, seed: number): P[] {
+export function offset(pts: P[], m: number, seed: number): P[] {
   const r = rng(seed);
   let area = 0; for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; area += a[0] * b[1] - b[0] * a[1]; }
   const sgn = area > 0 ? 1 : -1;
@@ -41,7 +42,7 @@ function offset(pts: P[], m: number, seed: number): P[] {
     return [p[0] + nx * k, p[1] + ny * k] as P;
   });
 }
-const toShape = (pts: P[]) => new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x * S, y * S)));
+export const toShape = (pts: P[]) => new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x * S, y * S)));
 
 export class Cutout {
   /** pivot au pied de la découpe (sous le bureau) */
@@ -49,13 +50,14 @@ export class Cutout {
   /** tout ce qui bouge avec le carton : carton, feuille, badge, accessoires */
   board = new THREE.Group();
   /** accroches pour les accessoires */
-  slots = { hat: new THREE.Group(), must: new THREE.Group(), hair: new THREE.Group(), glasses: new THREE.Group(), badge: new THREE.Group() };
+  slots = { badge: new THREE.Group() };
   def!: CharDef;
   private canvas = document.createElement('canvas');
   private g: CanvasRenderingContext2D;
   private base = paperCanvas();
   private tex: THREE.CanvasTexture;
-  private pieces = new THREE.Group();
+  /** pièces de la découpe (servent aussi à savoir si la souris est sur le personnage) */
+  pieces = new THREE.Group();
   private mats: { cap: THREE.Material; side: THREE.Material; paper: THREE.Material };
   private lastKey = '';
 
@@ -91,15 +93,7 @@ export class Cutout {
       this.pieces.add(cm, pm);
     });
     // accroches (unités monde, repère du carton)
-    const A = anchors(def), z = THICK / 2;
-    this.slots.hat.position.set(0, def.hatY * S, 0);
-    this.slots.hat.scale.setScalar(def.head.w / 92);
-    this.slots.hair.position.set(0, (def.head.y + def.head.h * 0.55) * S, 0);
-    this.slots.hair.scale.setScalar(def.head.w / 92);
-    this.slots.must.position.set(0, (A.noseY * 0.55 + A.mouthY * 0.45) * S, z + 0.012);
-    this.slots.must.scale.setScalar(def.head.w / 92);
-    this.slots.glasses.position.set(0, A.eyeY * S, z + 0.02);
-    this.slots.glasses.userData = { dx: A.eyeDX * S, r: A.eyeR * S * 1.75 };
+    const z = THICK / 2;
     this.slots.badge.position.set(def.badge[0] * S, def.badge[1] * S, z + 0.006);
     this.lastKey = '';
   }
@@ -116,4 +110,68 @@ export class Cutout {
     drawCharacter(pen, this.def, face, t);
     this.tex.needsUpdate = true;
   }
+}
+
+// ---------- accessoires en carton ----------
+export const ST_THICK = 0.012;   // carton plus fin que celui du personnage
+const ST_MARGIN = 5;
+let stMats: { cap: THREE.Material; side: THREE.Material } | null = null;
+let paperBase: HTMLCanvasElement | null = null;
+
+/** Un accessoire : petit carton découpé + feuille dessinée, posé à plat sur le personnage. */
+export class StickerMesh {
+  group = new THREE.Group();
+  private canvas = document.createElement('canvas');
+  private tex: THREE.CanvasTexture;
+  private frame: { ox: number; oy: number; k: number };
+  paperMat: THREE.MeshStandardMaterial;
+  private lastBoil = -1;
+  constructor(public def: StickerDef) {
+    stMats ??= { cap: new THREE.MeshStandardMaterial({ map: kraftTexture(), roughness: 0.95 }), side: new THREE.MeshStandardMaterial({ map: fluteTexture(ST_THICK), roughness: 1 }) };
+    paperBase ??= paperCanvas();
+    const b = bbox(def), m = 14;
+    const x0 = b.x0 - m, y0 = b.y0 - m, W = b.x1 - b.x0 + 2 * m, H = b.y1 - b.y0 + 2 * m;
+    const k = Math.min(2.6, 512 / Math.max(W, H));
+    this.frame = { ox: -x0, oy: b.y1 + m, k };
+    this.canvas.width = Math.ceil(W * k); this.canvas.height = Math.ceil(H * k);
+    this.tex = new THREE.CanvasTexture(this.canvas); this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.anisotropy = 8;
+    this.paperMat = new THREE.MeshStandardMaterial({ map: this.tex, roughness: 0.92 });
+    def.polys.forEach((poly, i) => {
+      const card = new THREE.ExtrudeGeometry(toShape(offset(poly, ST_MARGIN, 31 + i)), { depth: ST_THICK, bevelEnabled: false, curveSegments: 4 });
+      const cm = new THREE.Mesh(card, [stMats!.cap, stMats!.side]); cm.castShadow = cm.receiveShadow = true;
+      const paper = new THREE.ShapeGeometry(toShape(poly), 6);
+      const pos = paper.attributes.position, uv = paper.attributes.uv;
+      for (let j = 0; j < pos.count; j++) uv.setXY(j, (pos.getX(j) / S - x0) / W, (pos.getY(j) / S - y0) / H);
+      paper.translate(0, 0, ST_THICK + 0.0008 + i * 0.00002);
+      const pm = new THREE.Mesh(paper, this.paperMat);
+      this.group.add(cm, pm);
+    });
+    this.draw(0);
+  }
+  draw(boil: number) {
+    if (boil === this.lastBoil) return;
+    this.lastBoil = boil;
+    const g = this.canvas.getContext('2d')!;
+    g.drawImage(paperBase!, 0, 0);
+    const pen = new Pen(g, 500 + boil * 7919 + this.def.id.length * 31, this.frame);
+    pen.paper = g.createPattern(paperBase!, 'repeat')!;
+    drawSticker(pen, this.def);
+    this.tex.needsUpdate = true;
+  }
+  setSelected(on: boolean) { this.paperMat.emissive.set(on ? '#3a2a00' : '#000000'); }
+  dispose() { this.group.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose(); }); this.tex.dispose(); this.paperMat.dispose(); }
+}
+
+/** Vignette dessinée pour la boîte à accessoires (bord de carton + feuille). */
+export function stickerThumb(def: StickerDef, size = 76) {
+  const c = document.createElement('canvas'); c.width = c.height = size * 2;
+  const g = c.getContext('2d')!;
+  const b = bbox(def), m = 16, W = Math.max(b.x1 - b.x0, b.y1 - b.y0) + 2 * m;
+  const k = (size * 2) / W;
+  const fr = { ox: -(b.x0 + b.x1) / 2 + W / 2, oy: (b.y0 + b.y1) / 2 + W / 2, k };
+  const pen = new Pen(g, 3, fr);
+  for (const p of def.polys) pen.fill(offset(p, ST_MARGIN, 1), '#b98a57');
+  pen.paper = '#f6f0e1';
+  drawSticker(pen, def);
+  return c.toDataURL();
 }

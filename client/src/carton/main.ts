@@ -1,10 +1,11 @@
 // Banc d'essai du négociateur en carton (fenêtre pop-up indépendante du jeu).
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { Cutout } from './Cutout';
-import { CHARACTERS, EMOTIONS, type Emotion, type Face } from './characters';
+import { Cutout, StickerMesh, stickerThumb, ST_THICK, THICK } from './Cutout';
+import { CHARACTERS, EMOTIONS, anchors, type Emotion, type Face } from './characters';
 import { S } from './sketch';
-import { HATS, MUSTACHES, HAIRS, GLASSES, buildHat, buildMustache, buildHair, buildGlasses, buildBadge, type Hat, type Mustache, type Hair, type Glasses } from './accessories';
+import { buildBadge } from './badge';
+import { STICKERS, CATS, type Cat } from './stickers';
 import { drawFlag, POWERS, type PowerId } from './flags';
 
 const DESK = { hw: 1.4, top: 0.06, back: 0.6, front: 1.4 };
@@ -76,29 +77,76 @@ cut.root.position.set(0, Y0, 0.3);
 scene.add(cut.root);
 
 // ---------- réglages du personnage (retenus d'une visite à l'autre) ----------
-interface Cfg { char: string; power: PowerId; hat: Hat; must: Mustache; hair: Hair; glasses: Glasses }
+/** un accessoire posé : position (unités de conception), taille, rotation */
+interface Placed { id: string; x: number; y: number; s: number; r: number }
+interface Cfg { char: string; power: PowerId; stickers: Record<string, Placed[]> }
 const qs = new URLSearchParams(location.search);
-const cfg: Cfg = { char: 'diplomate', power: 'FRA', hat: 'aucun', must: 'aucune', hair: 'aucuns', glasses: 'aucunes', ...JSON.parse(localStorage.getItem('carton.cfg') ?? '{}') };
-for (const k of ['char', 'power', 'hat', 'must', 'hair', 'glasses'] as const) if (qs.has(k)) (cfg as unknown as Record<string, string>)[k] = qs.get(k)!;
-const save = () => localStorage.setItem('carton.cfg', JSON.stringify(cfg));
+const cfg: Cfg = { char: 'diplomate', power: 'FRA', stickers: {}, ...JSON.parse(localStorage.getItem('carton.cfg') ?? '{}') };
+if (qs.has('char')) cfg.char = qs.get('char')!;
+if (qs.has('power')) cfg.power = qs.get('power') as PowerId;
+if (qs.has('st')) cfg.stickers[cfg.char] = qs.get('st')!.split(',').filter(Boolean).map((t) => { const [id, x, y, s, r] = t.split(':'); return { id, x: +x, y: +y, s: +(s || 1), r: +(r || 0) }; });
+const save = () => { if (!qs.has('t')) localStorage.setItem('carton.cfg', JSON.stringify(cfg)); };
 
-function rebuildAccessories() {
-  const s = cut.slots;
-  for (const g of Object.values(s)) g.clear();
-  const accent = POWERS[cfg.power].fur;
-  s.hat.add(buildHat(cfg.hat, accent));
-  s.must.add(buildMustache(cfg.must));
-  s.hair.add(buildHair(cfg.hair));
-  s.glasses.add(buildGlasses(cfg.glasses, s.glasses.userData.dx, s.glasses.userData.r));
-  s.badge.add(buildBadge(drawFlag(cfg.power)));
+// ---------- accessoires posés ----------
+const SDEF = new Map(STICKERS.map((d) => [d.id, d]));
+let placed: { p: Placed; m: StickerMesh }[] = [];
+let selected: { p: Placed; m: StickerMesh } | null = null;
+const list = () => (cfg.stickers[cfg.char] ??= []);
+function layout(e: { p: Placed; m: StickerMesh }, i: number) {
+  e.m.group.position.set(e.p.x * S, e.p.y * S, THICK / 2 + 0.0025 + i * (ST_THICK + 0.0012));
+  e.m.group.rotation.set(0, 0, e.p.r);
+  e.m.group.scale.set(e.p.s, e.p.s, 1);
 }
+function relayout() { placed.forEach(layout); }
+function rebuildStickers() {
+  for (const e of placed) { cut.board.remove(e.m.group); e.m.dispose(); }
+  placed = list().filter((p) => SDEF.has(p.id)).map((p) => ({ p, m: new StickerMesh(SDEF.get(p.id)!) }));
+  for (const e of placed) cut.board.add(e.m.group);
+  selected = null; relayout();
+}
+function addSticker(id: string, x: number, y: number) {
+  const p: Placed = { id, x, y, s: 1, r: 0 };
+  list().push(p);
+  const e = { p, m: new StickerMesh(SDEF.get(id)!) };
+  placed.push(e); cut.board.add(e.m.group); relayout(); select(e); save();
+}
+function removeSticker(e: { p: Placed; m: StickerMesh }) {
+  cut.board.remove(e.m.group); e.m.dispose();
+  placed = placed.filter((x) => x !== e);
+  cfg.stickers[cfg.char] = list().filter((x) => x !== e.p);
+  if (selected === e) selected = null;
+  relayout(); save();
+}
+function select(e: { p: Placed; m: StickerMesh } | null) {
+  selected?.m.setSelected(false);
+  selected = e;
+  if (e) {
+    // au premier plan
+    placed = [...placed.filter((x) => x !== e), e];
+    cfg.stickers[cfg.char] = placed.map((x) => x.p);
+    e.m.setSelected(true); relayout();
+  }
+}
+/** Où poser un accessoire cliqué (sans glisser) : selon sa catégorie */
+function defaultSpot(cat: Cat): [number, number] {
+  const d = cut.def, A = anchors(d);
+  switch (cat) {
+    case 'chapeaux': return [0, d.hatY];
+    case 'cheveux': return [0, d.head.y + d.head.h * 0.6];
+    case 'visage': return [0, (A.noseY + A.mouthY) / 2];
+    case 'cou': return [0, d.sh.y - 10];
+    case 'objets': return [d.sh.w * 0.55, d.sh.y - 140];
+    case 'rigolo': return [d.head.w * 1.7, d.head.y + d.head.h * 0.9];
+  }
+}
+
 function apply() {
   const def = CHARACTERS.find((c) => c.id === cfg.char) ?? CHARACTERS[0];
-  if (cut.def !== def) cut.setCharacter(def);
-  rebuildAccessories();
+  if (cut.def !== def) { cut.setCharacter(def); rebuildStickers(); }
+  cut.slots.badge.clear();
+  cut.slots.badge.add(buildBadge(drawFlag(cfg.power)));
   document.querySelectorAll<HTMLButtonElement>('[data-power]').forEach((b) => b.classList.toggle('on', b.dataset.power === cfg.power));
   document.querySelectorAll<HTMLButtonElement>('[data-char]').forEach((b) => b.classList.toggle('on', b.dataset.char === def.id));
-  for (const k of ['hat', 'must', 'hair', 'glasses'] as const) ($(k) as HTMLSelectElement).value = cfg[k];
   save();
 }
 
@@ -161,9 +209,28 @@ $('powers').innerHTML = (Object.keys(POWERS) as PowerId[]).map((p) =>
 $('powers').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest('button'); if (b?.dataset.power) { cfg.power = b.dataset.power as PowerId; apply(); } });
 $('chars').innerHTML = CHARACTERS.map((c) => `<button data-char="${c.id}">${c.name}</button>`).join('');
 $('chars').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest('button'); if (b?.dataset.char) { cfg.char = b.dataset.char; apply(); } });
-const opts = (o: Record<string, string>) => Object.entries(o).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
-$('hat').innerHTML = opts(HATS); $('must').innerHTML = opts(MUSTACHES); $('hair').innerHTML = opts(HAIRS); $('glasses').innerHTML = opts(GLASSES);
-for (const k of ['hat', 'must', 'hair', 'glasses'] as const) $(k).addEventListener('change', (e) => { (cfg as unknown as Record<string, string>)[k] = (e.target as HTMLSelectElement).value; apply(); });
+// boîte à accessoires : onglets + vignettes à glisser sur le personnage (ou à cliquer)
+let cat: Cat = 'chapeaux';
+const thumbs = new Map<string, string>();
+function fillBox() {
+  $('cats').innerHTML = CATS.map((c) => `<button data-cat="${c.id}" class="${c.id === cat ? 'on' : ''}">${c.label}</button>`).join('');
+  $('grid').innerHTML = STICKERS.filter((d) => d.cat === cat).map((d) => {
+    if (!thumbs.has(d.id)) thumbs.set(d.id, stickerThumb(d));
+    return `<div class="thumb" draggable="true" data-st="${d.id}" title="${d.name}"><img src="${thumbs.get(d.id)}" alt="" draggable="false"><span>${d.name}</span></div>`;
+  }).join('');
+}
+$('cats').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest('button'); if (b?.dataset.cat) { cat = b.dataset.cat as Cat; fillBox(); } });
+$('grid').addEventListener('dragstart', (e) => {
+  const t = (e.target as HTMLElement).closest<HTMLElement>('.thumb'); if (!t) return;
+  e.dataTransfer!.setData('text/plain', t.dataset.st!); e.dataTransfer!.effectAllowed = 'copy';
+  const img = t.querySelector('img')!; e.dataTransfer!.setDragImage(img, img.width / 2, img.height / 2);
+});
+$('grid').addEventListener('click', (e) => {
+  const t = (e.target as HTMLElement).closest<HTMLElement>('.thumb'); if (!t) return;
+  const d = SDEF.get(t.dataset.st!)!; const [x, y] = defaultSpot(d.cat); addSticker(d.id, x, y);
+});
+$('clear').addEventListener('click', () => { for (const e of [...placed]) removeSticker(e); });
+fillBox();
 $('emotions').innerHTML = EMOTIONS.map((e) => `<button data-emo="${e.id}"><kbd>${e.key}</kbd>${e.label}</button>`).join('');
 let emotion: Emotion = 'neutre';
 function setEmotion(e: Emotion) { emotion = e; document.querySelectorAll<HTMLButtonElement>('[data-emo]').forEach((b) => b.classList.toggle('on', b.dataset.emo === e)); }
@@ -181,6 +248,7 @@ $('demo').addEventListener('click', () => { demo = !demo; if (demo && micOn) voi
 function refreshTalkButtons() { $('mic').classList.toggle('on', micOn); $('demo').classList.toggle('on', demo); }
 window.addEventListener('keydown', (e) => {
   if ((e.target as HTMLElement).tagName === 'SELECT') return;
+  if ((e.key === 'Delete' || e.key === 'Backspace') && selected) { removeSticker(selected); return; }
   const em = EMOTIONS.find((x) => x.key === e.key); if (em) setEmotion(em.id);
   if (e.key === ' ') { demo = !demo; refreshTalkButtons(); e.preventDefault(); }
 });
@@ -189,6 +257,81 @@ function resize() {
   renderer.setSize(w, h); camera.aspect = w / h; camera.fov = w / h < 0.8 ? 38 : 30; camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize);
+
+// ---------- souris : déposer, déplacer, redimensionner, tourner, retirer ----------
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+const canvas = renderer.domElement;
+function aim(x: number, y: number) {
+  const r = canvas.getBoundingClientRect();
+  ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+}
+/** point visé sur le personnage, en unités de conception (ou null hors du personnage) */
+function onCharacter(): THREE.Vector2 | null {
+  const h = ray.intersectObjects(cut.pieces.children, false)[0];
+  if (!h) return null;
+  const l = cut.board.worldToLocal(h.point.clone());
+  return new THREE.Vector2(l.x / S, l.y / S);
+}
+function stickerUnder() {
+  const hits = ray.intersectObjects(placed.map((e) => e.m.group), true);
+  if (!hits.length) return null;
+  let o: THREE.Object3D | null = hits[0].object;
+  while (o && !placed.some((e) => e.m.group === o)) o = o.parent;
+  return placed.find((e) => e.m.group === o) ?? null;
+}
+/** point de la souris dans le plan du carton (unités de conception) */
+function onBoardPlane(): THREE.Vector2 | null {
+  const n = new THREE.Vector3(0, 0, 1).applyQuaternion(cut.board.getWorldQuaternion(new THREE.Quaternion()));
+  const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(n, cut.board.localToWorld(new THREE.Vector3(0, 0, THICK / 2)));
+  const p = ray.ray.intersectPlane(plane, new THREE.Vector3());
+  if (!p) return null;
+  const l = cut.board.worldToLocal(p);
+  return new THREE.Vector2(l.x / S, l.y / S);
+}
+canvas.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer!.dropEffect = 'copy'; });
+canvas.addEventListener('drop', (e) => {
+  e.preventDefault();
+  const id = e.dataTransfer!.getData('text/plain'); if (!SDEF.has(id)) return;
+  aim(e.clientX, e.clientY);
+  const p = onCharacter() ?? onBoardPlane();
+  if (!p || !onCharacter()) { alertBox('Lâche l’accessoire sur le personnage'); return; }
+  addSticker(id, p.x, p.y);
+});
+let drag: { e: { p: Placed; m: StickerMesh }; dx: number; dy: number } | null = null;
+canvas.addEventListener('pointerdown', (ev) => {
+  aim(ev.clientX, ev.clientY);
+  const e = stickerUnder();
+  if (!e) { select(null); return; }
+  select(e);
+  const p = onBoardPlane(); if (!p) return;
+  drag = { e, dx: e.p.x - p.x, dy: e.p.y - p.y };
+  controls.enabled = false; canvas.setPointerCapture(ev.pointerId);
+}, { capture: true });
+canvas.addEventListener('pointermove', (ev) => {
+  aim(ev.clientX, ev.clientY);
+  if (!drag) { canvas.style.cursor = stickerUnder() ? 'grab' : 'default'; return; }
+  canvas.style.cursor = 'grabbing';
+  const p = onBoardPlane(); if (!p) return;
+  drag.e.p.x = p.x + drag.dx; drag.e.p.y = p.y + drag.dy; relayout();
+});
+canvas.addEventListener('pointerup', (ev) => {
+  if (!drag) return;
+  aim(ev.clientX, ev.clientY);
+  // lâché hors du personnage : on le retire
+  if (!onCharacter()) { removeSticker(drag.e); alertBox('Accessoire retiré'); } else save();
+  drag = null; controls.enabled = true;
+});
+// molette sur un accessoire : taille (Maj : rotation) ; ailleurs, la molette zoome la caméra
+$('stage').addEventListener('wheel', (ev) => {
+  aim(ev.clientX, ev.clientY);
+  const e = stickerUnder(); if (!e) return;
+  ev.preventDefault(); ev.stopPropagation();
+  const d = Math.sign(ev.deltaY || ev.deltaX);
+  if (ev.shiftKey) e.p.r -= d * 0.12;
+  else e.p.s = Math.min(3, Math.max(0.3, e.p.s * (1 - d * 0.08)));
+  select(e); relayout(); save();
+}, { capture: true, passive: false });
 
 // ---------- animation image par image ----------
 const hash = (n: number) => { const x = Math.sin(n * 127.1) * 43758.5453; return x - Math.floor(x); };
@@ -232,7 +375,9 @@ function frame(t: number, dt: number) {
     face.blink = t < blinkUntil;
     if (t > lookAt) { look = emotion === 'mefiance' ? -0.9 : [0, 0, -0.5, 0.5][Math.floor(Math.random() * 4)]; lookAt = t + 1 + Math.random() * 2.5; }
     face.look = emotion === 'mefiance' ? -0.9 : look;
-    cut.draw(face, Math.floor(t / 0.125) % 3, t);
+    const boil = Math.floor(t / 0.125) % 3;
+    cut.draw(face, boil, t);
+    for (const e of placed) e.m.draw(boil);
   }
   controls.update();
   renderer.render(scene, camera);
