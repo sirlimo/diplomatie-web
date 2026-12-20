@@ -52,7 +52,8 @@ export function makeFur(opts: { shells: number; length: number; density: number;
           diffuseColor.rgb *= 1.0 + 0.45 * rimF * rimF * uShell;
           #include <emissivemap_fragment>`)
         .replace('#include <color_fragment>', `#include <color_fragment>
-          diffuseColor.rgb *= mix(0.32, 1.08, pow(uShell, 0.8)) * mix(0.82, 1.12, fh(cell + 1.3));`);
+          diffuseColor.rgb *= mix(0.32, 1.08, pow(uShell, 0.8)) * mix(0.82, 1.12, fh(cell + 1.3));
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.3 + 0.05, uShell * uShell * 0.55);   // pointes plus claires`);
     };
     m.customProgramCacheKey = () => 'fur';
     shells.push(m);
