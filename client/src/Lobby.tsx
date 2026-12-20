@@ -28,6 +28,8 @@ export function Lobby({ me, onLogout }: { me: Me; onLogout: () => void }) {
         <div className="me">
           {me.avatar ? <img src={me.avatar} alt="" /> : <span className="avatar-letter">{me.name[0]?.toUpperCase()}</span>}
           <span>{me.name}</span>
+          <button className="btn small ghost" title="Banc d'essai du négociateur Muppet (pop-up)"
+            onClick={() => window.open('/muppet.html', 'muppet', 'width=960,height=860')}>🧸 Test Muppet</button>
           <button className="btn small ghost" onClick={onLogout}>Déconnexion</button>
         </div>
       </header>
