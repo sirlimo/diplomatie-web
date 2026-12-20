@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Négociateur Muppet · test</title>
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700&family=Inter:wght@400;600&display=swap" rel="stylesheet" />
+    <style>
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; background: #140a0c; color: #f3ead8; font: 13px Inter, system-ui, sans-serif; overflow: hidden; }
+      #app { display: grid; grid-template-rows: auto 1fr auto; height: 100%; }
+      header { display: flex; align-items: center; gap: 12px; padding: 8px 12px; background: #1d1114; border-bottom: 1px solid #3a2328; flex-wrap: wrap; }
+      h1 { font: 700 15px Cinzel, serif; margin: 0 8px 0 0; letter-spacing: .04em; color: #e9c46a; }
+      #stage { position: relative; min-height: 0; }
+      #stage canvas { display: block; touch-action: none; }
+      .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+      button { background: #2a1a1e; color: #f3ead8; border: 1px solid #4a2f35; border-radius: 8px; padding: 5px 9px; font: inherit; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+      button:hover { border-color: #e9c46a; }
+      button.on { background: #e9c46a; color: #1d1114; border-color: #e9c46a; }
+      button:disabled { opacity: .4; cursor: default; }
+      [data-power] span { width: 12px; height: 12px; border-radius: 50%; background: var(--c); border: 1px solid #0006; }
+      [data-power] { padding: 4px 8px; font-size: 12px; }
+      kbd { font: 600 10px Inter; background: #0004; border-radius: 4px; padding: 1px 4px; }
+      footer { display: flex; gap: 14px; align-items: center; padding: 8px 12px; background: #1d1114; border-top: 1px solid #3a2328; flex-wrap: wrap; }
+      .meterbox { width: 90px; height: 8px; background: #0006; border-radius: 4px; overflow: hidden; }
+      #meter { height: 100%; width: 0; background: linear-gradient(90deg, #7fd77f, #e9c46a); }
+      .hint { color: #b9a99a; font-size: 12px; }
+      #toast { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: #000c; padding: 8px 12px; border-radius: 8px; opacity: 0; transition: opacity .3s; pointer-events: none; }
+      #toast.show { opacity: 1; }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <header>
+        <h1>Négociateur Muppet</h1>
+        <div class="row" id="powers"></div>
+      </header>
+      <div id="stage"><div id="toast"></div></div>
+      <footer>
+        <div class="row" id="emotions"></div>
+        <div class="row">
+          <button id="mic">🎤 Micro</button>
+          <button id="demo">💬 Démo parole</button>
+          <div class="meterbox"><div id="meter"></div></div>
+        </div>
+        <div class="row">
+          <button id="bones">🦴 Squelette</button>
+          <span class="hint" id="manual"></span>
+          <button id="auto">↺ Rendre l'auto</button>
+        </div>
+        <span class="hint">Clic sur un bras ou la tête puis glisser pour le diriger · glisser ailleurs pour tourner la caméra · Échap : tout en auto</span>
+      </footer>
+    </div>
+    <script type="module" src="/src/muppet/main.ts"></script>
+  </body>
+</html>
