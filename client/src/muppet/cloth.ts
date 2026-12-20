@@ -21,14 +21,14 @@ export class Cloth {
     return Math.sqrt(dx * dx + dy * dy + dz * dz);
   }
   /** Fait avancer la simulation ; `target` = position « peau » de chaque particule, donnée par le squelette. */
-  step(dt: number, target: Float32Array, collide: Collide | null, iters = 7, substeps = 2) {
+  step(dt: number, target: Float32Array, collide: Collide | null, iters = 7, substeps = 2, damp = 0.985) {
     const { pos, prev, pin, n } = this;
     if (!this.started || dt <= 0) {
       if (!this.started) { pos.set(target); prev.set(target); this.started = true; }
       if (dt <= 0) return;
     }
     const h = Math.min(dt, 1 / 30) / substeps;
-    const g = -9.8 * h * h, damp = 0.985;
+    const g = -9.8 * h * h;
     for (let s = 0; s < substeps; s++) {
       for (let i = 0; i < n; i++) {
         const k = i * 3;

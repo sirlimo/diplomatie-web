@@ -56,10 +56,12 @@ export function blendPose(cur: Pose, tgt: Pose, dt: number, speed = 9, mouthSpee
 // ---------- dimensions ----------
 const LH = 0.98;         // hauteur du corps (taille → ligne de la bouche)
 const UH = 0.42;          // hauteur du haut de la tête
-const NV = 36, NU = 64, NH = 22;
+const NV = 48, NU = 64, NH = 22;
 const ROW_SHOULDER = Math.round(0.7 * NV);
-const HEM = 1.0;                          // longueur du poncho, du col à l'ourlet
-const L1 = 0.47, L2 = 0.44; // bras, avant-bras
+const HEM = 1.75; 
+/** Bureau placé devant le personnage (le bas du drap disparaît derrière). */
+export const DESK = { hw: 1.4, top: 0.06, back: 0.6, front: 1.4 };                        // longueur du poncho, du col à l'ourlet
+const L1 = 0.56, L2 = 0.52; // bras, avant-bras
 
 function smooth(a: number, b: number, x: number) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
 function keys(v: number, k: [number, number][]) {
@@ -146,12 +148,12 @@ class Hand {
       this.fingers.push({ root, mid, tip, thumb });
     };
     for (let i = 0; i < 3; i++) mk((i - 1) * 0.042, 0.115, 0, 0.045, 0.04, 0.021, false);
-    mk(side * 0.06, 0.035, 0.012, 0.04, 0.035, 0.022, true);
+    mk(-side * 0.06, 0.035, 0.012, 0.04, 0.035, 0.022, true);   // pouce côté intérieur
   }
   pose(curl: number, spread: number, t: number) {
     this.fingers.forEach((f, i) => {
       if (f.thumb) {
-        f.root.rotation.set(0.35 + curl * 0.9, 0, -this.side * (1.0 - curl * 0.5 + spread * 0.2), 'XZY');
+        f.root.rotation.set(0.35 + curl * 0.9, 0, this.side * (1.0 - curl * 0.5 + spread * 0.2), 'XZY');
         f.tip.rotation.x = curl * 0.9;
       } else {
         const wob = Math.sin(t * 2.3 + i * 1.7) * 0.05;
@@ -174,7 +176,7 @@ class Arm {
   private target = new Float32Array((Arm.SEG + 1) * Arm.RAD * 3);
   private linked = false;
   /** false : pas de manche propre, c'est le poncho du corps qui habille le bras. */
-  sleeve = true;
+  sleeve = false;
   constructor(public side: number, fur: FurKind, handFur: FurKind) {
     this.geo = gridGeometry(Arm.SEG, Arm.RAD);
     for (let i = 0; i <= Arm.SEG; i++) for (let j = 0; j < Arm.RAD; j++) {
@@ -184,6 +186,7 @@ class Arm {
     this.mesh = furrify(new THREE.Mesh(this.geo), fur);
     this.mesh.castShadow = true;
     this.hand = new Hand(side, handFur);
+    this.hand.group.scale.setScalar(1.35);
   }
   resetCloth() { this.cloth.reset(); this.linked = false; }
   update(S: THREE.Vector3, out: THREE.Vector3, target: THREE.Vector3, pole: THREE.Vector3, palm: THREE.Vector3, dir: THREE.Vector3, dt: number, slack: number) {
@@ -314,8 +317,8 @@ class Eye {
     const al = headAcc.clone().applyQuaternion(this.gq);
     const lim = this.R * 0.5;
     const tx = look.x * lim * 1.6, ty = look.y * lim * 1.6;
-    const ax = gl.x * 0.25 - al.x * 0.3 - 60 * (this.off.x - tx) - 4 * this.vel.x;
-    const ay = gl.y * 0.25 - al.y * 0.3 - 60 * (this.off.y - ty) - 4 * this.vel.y;
+    const ax = gl.x * 0.9 - al.x * 0.4 - 4 * (this.off.x - tx) - 2.5 * this.vel.x;
+    const ay = gl.y * 0.9 - al.y * 0.4 - 4 * (this.off.y - ty) - 2.5 * this.vel.y;
     this.vel.x += ax * dt; this.vel.y += ay * dt;
     this.off.x += this.vel.x * dt; this.off.y += this.vel.y * dt;
     const m = this.off.length();
@@ -344,75 +347,6 @@ class Eye {
   }
 }
 
-/** Pan de tissu « poncho » entre le flanc du corps et le dessous de la manche :
- *  ses deux bords sont cousus aux particules du torse et de la manche, le milieu pend librement. */
-class Web {
-  static W = 10; static M = 18;
-  cloth = new Cloth((Web.W + 1) * (Web.M + 1));
-  target = new Float32Array((Web.W + 1) * (Web.M + 1) * 3);
-  geo = gridGeometry(Web.M, Web.W);
-  back: THREE.BufferGeometry;
-  group = new THREE.Group();
-  linked = false;
-  constructor(public side: number, fur: FurKind) {
-    for (let k = 0; k <= Web.M; k++) for (let j = 0; j <= Web.W; j++)
-      this.cloth.pin[k * (Web.W + 1) + j] = j === 0 || j === Web.W ? 1 : 0.004;
-    const uv = this.geo.getAttribute('uv') as THREE.BufferAttribute;
-    for (let k = 0; k <= Web.M; k++) for (let j = 0; j <= Web.W; j++) uv.setXY(k * (Web.W + 1) + j, j * 0.06, k * 0.05);
-    // face arrière : mêmes sommets, normales opposées, triangles retournés (fourrure des deux côtés)
-    this.back = new THREE.BufferGeometry();
-    this.back.setAttribute('position', this.geo.getAttribute('position'));
-    this.back.setAttribute('uv', uv);
-    this.back.setAttribute('normal', new THREE.BufferAttribute(new Float32Array((Web.W + 1) * (Web.M + 1) * 3), 3));
-    const idx = Array.from(this.geo.getIndex()!.array);
-    for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; }
-    this.back.setIndex(idx);
-    const m1 = furrify(new THREE.Mesh(this.geo), fur), m2 = furrify(new THREE.Mesh(this.back), fur);
-    m1.castShadow = true;
-    this.group.add(m1, m2);
-  }
-  update(dt: number, torso: Float32Array, arm: Arm, slack: number, collide: (p: Float32Array, i: number) => void) {
-    const { W, M } = Web, T = this.target, C = this.cloth;
-    const jA = this.side < 0 ? NU / 4 : (3 * NU) / 4;
-    for (let k = 0; k <= M; k++) {
-      const iA = Math.round(0.16 * NV + (ROW_SHOULDER - 0.16 * NV) * (k / M));
-      const iB = Math.round(Arm.SEG * (0.9 - 0.68 * (k / M)));
-      const a = (iA * NU + jA) * 3, b = (iB * Arm.RAD + Arm.RAD / 2) * 3;
-      for (let j = 0; j <= W; j++) {
-        const t = j / W, o = (k * (W + 1) + j) * 3;
-        for (let c = 0; c < 3; c++) T[o + c] = torso[a + c] + (arm.cloth.pos[b + c] - torso[a + c]) * t;
-      }
-    }
-    if (!this.linked) {
-      this.linked = true;
-      const id = (k: number, j: number) => k * (W + 1) + j;
-      for (let k = 0; k <= M; k++) {
-        // largeur de repos : celle d'un poncho bras écartés (le tissu pend quand les bras sont baissés)
-        const across = Math.max(C.dist(T, id(k, 0), id(k, W)) * 1.15, (0.25 + 0.6 * (1 - k / M)) * (0.8 + 0.2 * slack)) / W;
-        for (let j = 0; j <= W; j++) {
-          if (j < W) C.link(id(k, j), id(k, j + 1), across);
-          if (j < W - 1) C.link(id(k, j), id(k, j + 2), across * 2, 0.4);
-          if (k < M) {
-            const along = Math.max(0.02, C.dist(T, id(k, j), id(k + 1, j)) * 1.04);
-            C.link(id(k, j), id(k + 1, j), along);
-            if (j < W) C.link(id(k, j), id(k + 1, j + 1), Math.hypot(along, across), 0.5);
-          }
-        }
-      }
-    }
-    C.step(dt, T, collide, 6, 2);
-    const pos = this.geo.getAttribute('position') as THREE.BufferAttribute;
-    (pos.array as Float32Array).set(C.pos);
-    pos.needsUpdate = true;
-    this.geo.computeVertexNormals();
-    const n1 = this.geo.getAttribute('normal').array as Float32Array, n2 = this.back.getAttribute('normal') as THREE.BufferAttribute;
-    for (let i = 0; i < n1.length; i++) (n2.array as Float32Array)[i] = -n1[i];
-    n2.needsUpdate = true;
-    this.geo.computeBoundingSphere(); this.back.boundingSphere = this.geo.boundingSphere;
-  }
-  reset() { this.cloth.reset(); this.linked = false; }
-}
-
 export class Muppet {
   root = new THREE.Group();
   fur: FurKind; shortFur: FurKind; browFur: FurKind;
@@ -435,7 +369,6 @@ export class Muppet {
   /** Ampleur du tissu : 0 = moulant, 1 = peignoir, 2 = très ample. */
   slack = 1;
   private bodyInside: THREE.BufferGeometry;
-  webs: [Web, Web];
   private lastHead = new THREE.Vector3(); private lastHeadVel = new THREE.Vector3(); private headAcc = new THREE.Vector3();
   skeleton: THREE.LineSegments;
   joints: THREE.Points;
@@ -449,7 +382,7 @@ export class Muppet {
     for (let i = 0; i <= NV; i++) { this.frames.push({ p: new THREE.Vector3(), q: new THREE.Quaternion() }); this.rowInv.push(new THREE.Matrix3()); }
     // corps : accroché au col seulement, le reste pend librement jusqu'au pupitre
     for (let i = 0; i <= NV; i++) for (let j = 0; j < NU; j++)
-      this.torso.pin[i * NU + j] = i === NV ? 1 : i === NV - 1 ? 0.5 : i === NV - 2 ? 0.15 : i === NV - 3 ? 0.04 : 0;
+      this.torso.pin[i * NU + j] = i === NV ? 1 : i === NV - 1 ? 0.6 : i === NV - 2 ? 0.35 : i === NV - 3 ? 0.15 : i === NV - 4 ? 0.05 : 0;
 
     const body = furrify(new THREE.Mesh(this.bodyGeo), this.fur); body.castShadow = true;
     this.root.add(body);
@@ -497,14 +430,13 @@ export class Muppet {
     for (let i = 0; i <= NH; i++) for (let j = 0; j <= NU; j++) {
       headBase(-Math.PI + (j / NU) * Math.PI * 2, i / NH, hb);
       let c = 0;
-      for (const e of this.eyes) c = Math.max(c, 1 - smooth(e.R * 1.0, e.R * 1.55, hb.distanceTo(e.group.position)));
-      cut[i * (NU + 1) + j] = c * 0.9;
+      for (const e of this.eyes) c = Math.max(c, 1 - smooth(e.R * 1.2, e.R * 1.9, hb.distanceTo(e.group.position)));
+      cut[i * (NU + 1) + j] = c;
     }
     this.headGeo.setAttribute('furCut', new THREE.BufferAttribute(cut, 1));
     this.arms = [new Arm(-1, this.fur, this.shortFur), new Arm(1, this.fur, this.shortFur)];
     for (const a of this.arms) { this.root.add(a.mesh); this.root.add(a.hand.group); }
-    this.webs = [new Web(-1, this.fur), new Web(1, this.fur)];
-    for (const w of this.webs) this.root.add(w.group);
+    for (const a of this.arms) a.mesh.visible = false;
 
     // écusson-drapeau en feutre cousu sur le torse
     const fg = new THREE.PlaneGeometry(0.22, 0.145, 12, 1);
@@ -565,17 +497,19 @@ export class Muppet {
     const T = this.torsoTarget, C = this.torso, top = f[NV];
     const dh = HEM / NV;
     for (let i = 0; i <= NV; i++) {
-      const v = i / NV, flare = 1 + 0.18 * (1 - v) + 0.1 * Math.sin(Math.PI * v);
+      const v = i / NV, flare = 1 + 1.5 * (1 - v) ** 1.4 + 0.1 * Math.sin(Math.PI * v);
       for (let j = 0; j < NU; j++) {
         const th = -Math.PI + (j / NU) * Math.PI * 2;
-        if (i === NV) {
-          // col = bord de la bouche (bombé devant)
-          const front = Math.max(0, Math.cos(th));
-          const lip = 1 + 0.08 * front * front;
-          v2.set(RIM_X * lip * Math.sin(th), mouthDy(th, P.smile, P.asym), RIM_Z * lip * Math.cos(th)).applyQuaternion(top.q).add(top.p);
+        const front = Math.max(0, Math.cos(th));
+        if (i >= NV - 4) {
+          // mâchoire : bord rond et épais, comme le pouce d'une main glissée dans la chaussette
+          const d = (NV - i) * dh;                                  // distance sous le bord
+          const roll = 0.055 * front * Math.sin(Math.min(Math.PI, (d / 0.16) * Math.PI) + 0.6);
+          const sc = 1 + (0.06 * front * front) + roll / RIM_Z;
+          v2.set(RIM_X * sc * Math.sin(th), mouthDy(th, P.smile, P.asym) - d * (1 - 0.35 * front), RIM_Z * sc * Math.cos(th)).applyQuaternion(top.q).add(top.p);
         } else {
           // forme de repos : cloche qui pend sous le col (sert de repère, ces points sont libres)
-          v2.set(RIM_X * flare * Math.sin(th), 0, RIM_Z * flare * Math.cos(th)).applyQuaternion(top.q).add(top.p);
+          v2.set(RIM_X * flare * Math.sin(th), 0, RIM_Z * (1 + (flare - 1) * 0.35) * Math.cos(th)).applyQuaternion(top.q).add(top.p);
           v2.y -= (NV - i) * dh;
         }
         const k = (i * NU + j) * 3;
@@ -600,8 +534,30 @@ export class Muppet {
         if (i < NV - 1) C.link(a, id(i + 2, j), C.dist(T, a, id(i + 2, j)), 0.5);
       }
     }
-    // volumes cachés : haut du dos et épaules, bras du marionnettiste qui tient la tête, bras, pupitre
-    const spineTop = f[Math.round(0.62 * NV)].p;
+    // drap de fantôme : la colonne de chaque côté est posée sur le bras (col → épaule → coude → poignet),
+    // au-delà du poignet le drap pend librement ; rien n'est cousu au torse
+    for (let s = 0; s < 2; s++) {
+      const a = this.arms[s], jS = s === 0 ? NU / 4 : (3 * NU) / 4;
+      const path = [
+        new THREE.Vector3(T[(NV * NU + jS) * 3], T[(NV * NU + jS) * 3 + 1], T[(NV * NU + jS) * 3 + 2]),
+        a.shoulder.clone().add(v3.set(0, 0.11, 0)),
+        a.elbow.clone().add(v3.set(0, 0.1, 0)),
+        a.wrist.clone().add(v3.set(0, 0.085, 0)),
+      ];
+      const segL = [0, 1, 2].map((q) => path[q].distanceTo(path[q + 1]));
+      const total = segL[0] + segL[1] + segL[2];
+      for (let i = 0; i < NV; i++) {
+        let u = (NV - i) * dh * 0.92, q = 0;
+        const id = i * NU + jS;
+        if (u > total) { if (i < NV - 4) C.pin[id] = 0; continue; }
+        while (q < 2 && u > segL[q]) { u -= segL[q]; q++; }
+        v4.copy(path[q]).lerp(path[q + 1], Math.min(1, u / (segL[q] || 1)));
+        T[id * 3] = v4.x; T[id * 3 + 1] = v4.y; T[id * 3 + 2] = v4.z;
+        C.pin[id] = Math.max(C.pin[id], q === 0 ? 1 : 0.5);
+      }
+    }
+    // volumes cachés : haut du dos et épaules, bras du marionnettiste qui tient la tête, bras, bureau
+    const spineTop = f[Math.round(0.62 * NV)].p, arms = this.arms;
     C.step(dt, T, (Pp, idx) => {
       const k = idx * 3;
       const ri = Math.max(0, Math.min(NV, Math.round((Pp[k + 1] - f[0].p.y) / (LH / NV))));
@@ -616,9 +572,17 @@ export class Muppet {
           Pp[k] = v2.x; Pp[k + 1] = v2.y; Pp[k + 2] = v2.z;
         }
       }
-      pushOutCapsule(Pp, idx, f[0].p.x, f[0].p.y - 0.3, f[0].p.z, spineTop.x, spineTop.y, spineTop.z, 0.13);
-      if (Pp[k + 1] < 0.062 && Math.abs(Pp[k]) < 1.3 && Pp[k + 2] > -0.55 && Pp[k + 2] < 0.9) Pp[k + 1] = 0.062;
-    }, 7, 2);
+      pushOutCapsule(Pp, idx, f[0].p.x, f[0].p.y - 0.8, f[0].p.z, spineTop.x, spineTop.y, spineTop.z, 0.13);
+      for (const a of arms) {
+        pushOutCapsule(Pp, idx, a.shoulder.x, a.shoulder.y, a.shoulder.z, a.elbow.x, a.elbow.y, a.elbow.z, 0.1);
+        pushOutCapsule(Pp, idx, a.elbow.x, a.elbow.y, a.elbow.z, a.wrist.x, a.wrist.y, a.wrist.z, 0.085);
+      }
+      // bureau devant le personnage : dessus et face arrière
+      const x = Pp[k], y = Pp[k + 1], z = Pp[k + 2];
+      if (Math.abs(x) < DESK.hw && y < DESK.top && y > DESK.top - 0.9 && z > DESK.back && z < DESK.front) {
+        if (DESK.top - y < z - DESK.back) Pp[k + 1] = DESK.top; else Pp[k + 2] = DESK.back;
+      }
+    }, 10, 2, 0.955);
     for (let i = 0; i <= NV; i++) for (let j = 0; j <= NU; j++) {
       const k = (i * NU + (j % NU)) * 3;
       pos.setXYZ(i * (NU + 1) + j, C.pos[k], C.pos[k + 1], C.pos[k + 2]);
@@ -628,13 +592,6 @@ export class Muppet {
     const bn = this.bodyGeo.getAttribute('normal').array as Float32Array, ibn = this.bodyInside.getAttribute('normal') as THREE.BufferAttribute;
     for (let q = 0; q < bn.length; q++) (ibn.array as Float32Array)[q] = -bn[q];
     ibn.needsUpdate = true;
-    // pans lâches entre le dessous des manches et les flancs
-    const webCollide = (Pp: Float32Array, idx: number) => {
-      const k = idx * 3;
-      pushOutCapsule(Pp, idx, f[0].p.x, f[0].p.y - 0.3, f[0].p.z, spineTop.x, spineTop.y, spineTop.z, 0.2);
-      if (Pp[k + 1] < 0.062 && Math.abs(Pp[k]) < 1.3 && Pp[k + 2] > -0.55 && Pp[k + 2] < 0.9) Pp[k + 1] = 0.062;
-    };
-    this.webs.forEach((w, i) => w.update(dt, this.torso.pos, this.arms[i], this.slack, webCollide));
 
     this.neck.position.copy(top.p);
     this.neck.quaternion.copy(top.q);
@@ -651,7 +608,7 @@ export class Muppet {
         headBase(th, v, v2);
         const r = Math.hypot(v2.x, v2.z) || 1;
         const fr = Math.max(0, Math.cos(th));
-        const wr = 1 + headWrinkle(th, v, P.open) / r + 0.08 * fr * fr * Math.exp(-(((v - 0.05) / 0.07) ** 2));
+        const wr = 1 + headWrinkle(th, v, P.open) / r + 0.13 * fr * fr * Math.exp(-(((v - 0.07) / 0.1) ** 2));
         v2.x *= wr; v2.z *= wr;
         v2.y += (1 - v) * (1 - v) * mouthDy(th, P.smile, P.asym);
         // commissures : seul l'avant s'ouvre ; sur les côtés et à l'arrière le tissu reste fermé
@@ -691,7 +648,7 @@ export class Muppet {
 
 
     // l'écusson suit le tissu (particule de devant, à mi-hauteur)
-    const C2 = this.torso.pos, iF = Math.round(0.5 * NV), jF = NU / 2;
+    const C2 = this.torso.pos, iF = NV - Math.round(0.45 / (HEM / NV)), jF = NU / 2;
     const at = (i: number, j: number, o: THREE.Vector3) => o.set(C2[(i * NU + j) * 3], C2[(i * NU + j) * 3 + 1], C2[(i * NU + j) * 3 + 2]);
     const ctr = at(iF, jF, new THREE.Vector3());
     const right = at(iF, jF + 2, new THREE.Vector3()).sub(at(iF, jF - 2, v3)).normalize();
@@ -709,7 +666,7 @@ export class Muppet {
     this.slack = v;
     this.torso.reset(); this.torsoLinked = false;
     for (const a of this.arms) a.resetCloth();
-    for (const w of this.webs) w.reset();
+
 
   }
   /** Poche de la bouche, recalculée à partir des deux bords (lèvre du corps, lèvre de la tête). */
@@ -732,11 +689,11 @@ export class Muppet {
       U.set(head.getX(j), head.getY(j), head.getZ(j)).applyMatrix4(this.head.matrixWorld);
       const gap = L.distanceTo(U);
       ctrl[0].copy(L);
-      ctrl[1].copy(L).addScaledVector(upL, 0.035).lerp(Lc, 0.12);                         // bord arrondi
+      ctrl[1].copy(L).addScaledVector(upL, 0.05).lerp(Lc, 0.2);                         // bord arrondi
       ctrl[2].copy(Lc).addScaledVector(o.subVectors(L, Lc), 0.72).addScaledVector(upL, -0.07 - gap * 0.15);  // plancher
       ctrl[3].copy(mid).addScaledVector(o.subVectors(L, Lc).add(U).sub(Uc), 0.42);          // gorge
       ctrl[4].copy(Uc).addScaledVector(o.subVectors(U, Uc), 0.72).addScaledVector(upU, 0.06 + gap * 0.1);    // palais
-      ctrl[5].copy(U).addScaledVector(upU, -0.035).lerp(Uc, 0.12);
+      ctrl[5].copy(U).addScaledVector(upU, -0.05).lerp(Uc, 0.2);
       ctrl[6].copy(U);
       for (let i = 0; i <= PS; i++) {
         // Catmull-Rom uniforme à travers les 7 points de contrôle
