@@ -1,7 +1,7 @@
 // Banc d'essai du négociateur Muppet (fenêtre pop-up indépendante du jeu).
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { Muppet, makePose, blendPose } from './Muppet';
+import { Muppet, makePose, blendPose, DESK } from './Muppet';
 import { EMOTIONS, emotionPose, type Emotion } from './emotions';
 import { drawFlag, POWERS, type PowerId } from './flags';
 
@@ -16,9 +16,9 @@ document.getElementById('stage')!.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
-camera.position.set(0, 1.25, 4.4);
+camera.position.set(0, 1.45, 4.9);
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0, 0.82, 0);
+controls.target.set(0, 0.72, 0.2);
 controls.enableDamping = true;
 controls.minDistance = 1.6; controls.maxDistance = 7;
 controls.maxPolarAngle = Math.PI * 0.62;
@@ -47,13 +47,14 @@ function woodTexture() {
 }
 const wood = new THREE.MeshStandardMaterial({ map: woodTexture(), roughness: 0.55 });
 // le pupitre cache la coupe de la marionnette, comme au théâtre
-const desk = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.5, 1.5), wood);
-desk.position.set(0, -0.2, 0.15); desk.receiveShadow = true;
+const deskD = DESK.front - DESK.back;
+const desk = new THREE.Mesh(new THREE.BoxGeometry(DESK.hw * 2, 1.0, deskD), wood);
+desk.position.set(0, DESK.top - 0.5, (DESK.front + DESK.back) / 2); desk.receiveShadow = true; desk.castShadow = true;
 scene.add(desk);
-const rail = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.06, 0.08), new THREE.MeshStandardMaterial({ color: '#c9a24a', metalness: 0.8, roughness: 0.3 }));
-rail.position.set(0, 0.03, 0.92); scene.add(rail);
+const rail = new THREE.Mesh(new THREE.BoxGeometry(DESK.hw * 2 + 0.1, 0.06, 0.08), new THREE.MeshStandardMaterial({ color: '#c9a24a', metalness: 0.8, roughness: 0.3 }));
+rail.position.set(0, 0.03, DESK.front + 0.02); scene.add(rail);
 const blotter = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.012, 0.42), new THREE.MeshStandardMaterial({ color: '#2f5a3c', roughness: 0.9 }));
-blotter.position.set(0, 0.056, 0.6); blotter.receiveShadow = true; scene.add(blotter);
+blotter.position.set(0, DESK.top + 0.006, DESK.back + 0.35); blotter.receiveShadow = true; scene.add(blotter);
 
 scene.add(new THREE.HemisphereLight('#ffe9d0', '#3a2020', 0.9));
 const key = new THREE.DirectionalLight('#fff2dd', 2.6);
@@ -271,7 +272,7 @@ if (qs.has('t')) {
   if (qs.has('cam')) { const [x, y, z] = qs.get('cam')!.split(',').map(Number); camera.position.set(x, y, z); }
   if (qs.has('slack')) muppet.setSlack(Number(qs.get('slack')));
   if (qs.has('bones')) muppet.skeleton.visible = muppet.joints.visible = true;
-  for (let i = 0; i < 90; i++) frame(T - 1.5 + i / 60, 1 / 60);
+  for (let i = 0; i < 180; i++) frame(T - 3 + i / 60, 1 / 60);
   (window as unknown as { __ready: boolean }).__ready = true;
 } else {
   renderer.setAnimationLoop(() => {
